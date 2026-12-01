@@ -859,7 +859,9 @@ async function buildAll() {
     }
 
     .write-box-local {
-      width: 112px;
+      flex: 1;
+      min-width: 0;
+      max-width: 178px;
       height: 24px;
       border-radius: 9999px;
       border-color: #94a3b8;
@@ -887,6 +889,7 @@ async function buildAll() {
     }
 
     .empty-template .card-header {
+      gap: 10px;
       margin-bottom: 2px;
     }
 
@@ -984,9 +987,11 @@ async function buildAll() {
     }
 
     .item-name.is-blank {
-      /* Espacio en blanco limpio para escribir a mano */
+      /* Guía casi invisible para escribir recto a mano */
       display: inline-block;
-      min-height: 18px;
+      height: 17px;
+      margin-bottom: 1px;
+      border-bottom: 1px dotted rgba(148, 163, 184, 0.45);
     }
 
     /* 4.5 Observaciones / Notas de Cocina */
