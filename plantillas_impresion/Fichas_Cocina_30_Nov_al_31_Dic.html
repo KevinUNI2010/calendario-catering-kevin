@@ -416,24 +416,30 @@
     }
 
     .write-line-title {
-      height: 17px;
+      height: 14px;
       border-bottom: 1px dashed #cbd5e1;
-      margin: 1px 0 4px 1px;
-      line-height: 1.25;
+      margin: 0 0 4px 1px;
+      line-height: 1.1;
     }
 
     .empty-template {
       border: 1.5px dashed #cbd5e1;
     }
 
-    .template-protein {
-      border-color: #94a3b8;
+    .empty-template .card-inner {
+      justify-content: flex-start;
     }
 
-    .card-desc.is-template {
-      background: #ffffff;
-      border: 1px dashed #94a3b8;
-      min-height: 24px;
+    .empty-template .card-header {
+      margin-bottom: 2px;
+    }
+
+    .empty-template .card-footer {
+      margin-top: auto;
+    }
+
+    .template-protein {
+      border-color: #94a3b8;
     }
 
     /* 2. Título del evento */
@@ -543,6 +549,17 @@
       box-sizing: border-box;
       max-height: 38px;
       overflow: hidden;
+    }
+
+    .card-desc.is-template {
+      background: #ffffff;
+      border: 1px dashed #94a3b8;
+      flex: 1;
+      max-height: none;
+      min-height: 44px;
+      margin-top: 2px;
+      margin-bottom: 5px;
+      padding: 5px 7px;
     }
 
     .desc-tag {
