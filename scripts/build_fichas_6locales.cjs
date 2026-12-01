@@ -89,12 +89,12 @@ function renderTimeBadge(dateIso, isTimePending) {
   return `<span class="badge-time">🕒 ${h}:${minStr} ${ampm}</span>`;
 }
 
-// SVGs for the 4 menu categories (reducidos en 4px: de 15px a 11px)
+// SVGs for the 4 menu categories (agrandados a 17px dentro del mismo contenedor de 22x22px)
 const ICONS = {
-  salsa: `<svg width="11" height="11" viewBox="0 0 32 32" fill="none"><path d="M5 13C5 20.1797 10.3726 25 17 25C23.6274 25 29 20.1797 29 13H5Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 25L10 27H24L22 25" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 13C9 14.5 13 14.5 17 13C21 11.5 25 13 28 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M20 15L25 5C25.3 4.4 26 4.1 26.6 4.4C27.2 4.7 27.5 5.4 27.2 6L22.5 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  carbohidrato: `<svg width="11" height="11" viewBox="0 0 32 32" fill="none"><path d="M7 16C7 11.5 11 8 16 8C21 8 25 11.5 25 16H7Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 11C14 11 14.5 12 14.5 12M18 10.5C18.5 11.2 18 12 18 12M10.5 13.5C11.2 13.5 11.5 14 11.5 14M21 13.5C21.5 14 21 14.5 21 14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M6 16C6 22 10.5 25 16 25C21.5 25 26 22 26 16H6Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 25L10 27H22L21 25" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  guarnicion: `<svg width="11" height="11" viewBox="0 0 32 32" fill="none"><path d="M16 4C14 7 13 9 14 11C12 8 10 9 11 12C9 9 7 11 9 13C12 13 15 13 16 13C17 13 20 13 23 13C25 11 23 9 21 12C22 9 20 8 18 11C19 9 18 7 16 4Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="16" cy="21" rx="7.5" ry="9" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="2"/><path d="M11 17L21 25M21 17L11 25M16 13V29" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`,
-  ensalada: `<svg width="11" height="11" viewBox="0 0 32 32" fill="none"><path d="M6 16C6 21.5228 10.4772 26 16 26C21.5228 26 26 21.5228 26 16H6Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 26L10 28H22L21 26" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 16C9 13 10.5 10 13.5 10C15 10 16 11 16 12C16 11 17 10 18.5 10C21.5 10 23 13 22 16" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><circle cx="16" cy="14" r="1.5" fill="currentColor"/></svg>`
+  salsa: `<svg width="17" height="17" viewBox="0 0 32 32" fill="none"><path d="M5 13C5 20.1797 10.3726 25 17 25C23.6274 25 29 20.1797 29 13H5Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 25L10 27H24L22 25" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 13C9 14.5 13 14.5 17 13C21 11.5 25 13 28 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M20 15L25 5C25.3 4.4 26 4.1 26.6 4.4C27.2 4.7 27.5 5.4 27.2 6L22.5 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  carbohidrato: `<svg width="17" height="17" viewBox="0 0 32 32" fill="none"><path d="M7 16C7 11.5 11 8 16 8C21 8 25 11.5 25 16H7Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 11C14 11 14.5 12 14.5 12M18 10.5C18.5 11.2 18 12 18 12M10.5 13.5C11.2 13.5 11.5 14 11.5 14M21 13.5C21.5 14 21 14.5 21 14.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M6 16C6 22 10.5 25 16 25C21.5 25 26 22 26 16H6Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 25L10 27H22L21 25" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  guarnicion: `<svg width="17" height="17" viewBox="0 0 32 32" fill="none"><path d="M16 4C14 7 13 9 14 11C12 8 10 9 11 12C9 9 7 11 9 13C12 13 15 13 16 13C17 13 20 13 23 13C25 11 23 9 21 12C22 9 20 8 18 11C19 9 18 7 16 4Z" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="16" cy="21" rx="7.5" ry="9" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="2"/><path d="M11 17L21 25M21 17L11 25M16 13V29" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`,
+  ensalada: `<svg width="17" height="17" viewBox="0 0 32 32" fill="none"><path d="M6 16C6 21.5228 10.4772 26 16 26C21.5228 26 26 21.5228 26 16H6Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 26L10 28H22L21 26" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 16C9 13 10.5 10 13.5 10C15 10 16 11 16 12C16 11 17 10 18.5 10C21.5 10 23 13 22 16" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><circle cx="16" cy="14" r="1.5" fill="currentColor"/></svg>`
 };
 
 function renderServilletas(dish) {
@@ -264,30 +264,19 @@ function renderCard(event, dateStr) {
 
         <!-- 4. Menú de 4 platos con íconos ilustrados (En blanco limpio si está por confirmar) -->
         <div class="menu-list">
-          <div class="menu-item">
-            <div class="icon-avatar" style="background-color: ${localColor}18; border: 1px solid ${localColor}30; color: ${localColor};">
-              ${ICONS.salsa}
+          ${[
+            { icon: ICONS.salsa, val: dish.salsa, blank: isSalsaBlank },
+            { icon: ICONS.carbohidrato, val: dish.carbohidrato, blank: isCarbBlank },
+            { icon: ICONS.guarnicion, val: dish.guarnicion, blank: isGuarnBlank },
+            { icon: ICONS.ensalada, val: dish.ensalada, blank: isEnsaladaBlank },
+          ].map(({ icon, val, blank }) => `
+            <div class="menu-item">
+              <div class="icon-avatar" style="background-color: #ffffff; border: 1px solid ${localColor}40; color: ${localColor};">
+                ${icon}
+              </div>
+              <span class="item-name ${blank ? 'is-blank' : ''}">${blank ? '&nbsp;' : val}</span>
             </div>
-            <span class="item-name ${isSalsaBlank ? 'is-blank' : ''}">${isSalsaBlank ? '&nbsp;' : dish.salsa}</span>
-          </div>
-          <div class="menu-item">
-            <div class="icon-avatar" style="background-color: ${localColor}18; border: 1px solid ${localColor}30; color: ${localColor};">
-              ${ICONS.carbohidrato}
-            </div>
-            <span class="item-name ${isCarbBlank ? 'is-blank' : ''}">${isCarbBlank ? '&nbsp;' : dish.carbohidrato}</span>
-          </div>
-          <div class="menu-item">
-            <div class="icon-avatar" style="background-color: ${localColor}18; border: 1px solid ${localColor}30; color: ${localColor};">
-              ${ICONS.guarnicion}
-            </div>
-            <span class="item-name ${isGuarnBlank ? 'is-blank' : ''}">${isGuarnBlank ? '&nbsp;' : dish.guarnicion}</span>
-          </div>
-          <div class="menu-item">
-            <div class="icon-avatar" style="background-color: ${localColor}18; border: 1px solid ${localColor}30; color: ${localColor};">
-              ${ICONS.ensalada}
-            </div>
-            <span class="item-name ${isEnsaladaBlank ? 'is-blank' : ''}">${isEnsaladaBlank ? '&nbsp;' : dish.ensalada}</span>
-          </div>
+          `).join('')}
         </div>
 
         <!-- 4.5 Observaciones / Notas de Cocina (tal cual se escribieron en la creación) -->
@@ -868,8 +857,9 @@ async function buildAll() {
     }
 
     .icon-avatar {
-      width: 22px; /* reducido 4px: de 26px a 22px */
-      height: 22px; /* reducido 4px: de 26px a 22px */
+      width: 22px; /* mismo cuadrado contenedor de 22x22px */
+      height: 22px;
+      background-color: #ffffff;
       border-radius: 5px;
       display: flex;
       align-items: center;
