@@ -550,7 +550,7 @@ async function buildAll() {
       height: 297mm;
       max-height: 297mm;
       background: #ffffff;
-      padding: 6mm 7mm 6mm 7mm;
+      padding: 6mm 6mm 6mm 16mm; /* margen izquierdo amplio (16mm) para imprimir y anillar */
       box-shadow: 0 8px 30px rgba(0,0,0,0.12);
       display: flex;
       flex-direction: column;
@@ -593,7 +593,7 @@ async function buildAll() {
         width: 210mm !important;
         height: 297mm !important;
         max-height: 297mm !important;
-        padding: 6mm 7mm 6mm 7mm !important;
+        padding: 6mm 6mm 6mm 16mm !important;
         box-shadow: none !important;
         page-break-inside: avoid !important;
         break-inside: avoid !important;
@@ -609,10 +609,10 @@ async function buildAll() {
       display: flex;
       align-items: center;
       justify-content: flex-start;
-      padding-bottom: 3px;
+      padding-bottom: 4px;
       margin-bottom: 3mm;
       border-bottom: 1.5px solid #cbd5e1;
-      height: 26px;
+      height: 31px;
       flex-shrink: 0;
       box-sizing: border-box;
     }
@@ -620,16 +620,16 @@ async function buildAll() {
     .sheet-header-left {
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: 8px;
     }
 
     .sheet-cal-icon {
-      font-size: 18px;
+      font-size: 22px;
       line-height: 1;
     }
 
     .sheet-date-text {
-      font-size: 16.5px;
+      font-size: 20.5px; /* aumentado +4px (de 16.5px a 20.5px) */
       font-weight: 900;
       color: #0f172a;
       letter-spacing: -0.01em;
@@ -651,11 +651,12 @@ async function buildAll() {
       display: grid !important;
       grid-template-columns: repeat(2, 1fr) !important;
       grid-template-rows: repeat(3, 1fr) !important;
-      gap: 4.5mm !important;
+      column-gap: 3.5mm !important;
+      row-gap: 4.5mm !important;
       flex: 1 !important;
       width: 100% !important;
-      height: calc(297mm - 12mm - 26px - 3mm) !important;
-      max-height: calc(297mm - 12mm - 26px - 3mm) !important;
+      height: calc(297mm - 12mm - 31px - 3mm) !important;
+      max-height: calc(297mm - 12mm - 31px - 3mm) !important;
       box-sizing: border-box !important;
     }
 
@@ -669,7 +670,7 @@ async function buildAll() {
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      padding: 8px 12px 7px 12px; /* margenes reducidos para mayor desahogo */
+      padding: 8px 9px 7px 9px; /* ajustado horizontalmente para dar lugar al margen de anillado sin recortar textos */
       height: 100% !important;
       min-height: 87mm !important;
       box-sizing: border-box !important;
@@ -717,11 +718,11 @@ async function buildAll() {
     .badge-local {
       display: inline-flex;
       align-items: center;
-      padding: 2.5px 9px;
+      padding: 2.5px 8px;
       border-radius: 9999px;
-      font-size: 15px; /* bajado 1px (de 16px a 15px) */
+      font-size: 14.5px;
       font-weight: 900;
-      letter-spacing: 0.03em;
+      letter-spacing: 0.02em;
       text-transform: uppercase;
       white-space: nowrap;
       box-shadow: 0 1px 3px rgba(0,0,0,0.05);
@@ -730,48 +731,52 @@ async function buildAll() {
     .card-header-right {
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 4px;
+      flex-shrink: 0;
     }
 
     .badge-date-pill {
       display: inline-flex;
       align-items: center;
-      padding: 2.5px 9px;
+      padding: 2.5px 7px;
       border-radius: 9999px;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 800;
       background-color: #f1f5f9;
       color: #475569;
       border: 1px solid #cbd5e1;
+      white-space: nowrap;
     }
 
     .badge-time {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
-      padding: 2.5px 9px;
+      gap: 3px;
+      padding: 2.5px 7px;
       border-radius: 9999px;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 800;
       background-color: #e0f2fe;
       color: #0369a1;
       border: 1px solid #bae6fd;
+      white-space: nowrap;
     }
 
     .badge-time-writebox {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 2px 7px;
+      gap: 4px;
+      padding: 2px 6px;
       border-radius: 9999px;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 800;
       background-color: #f8fafc;
       border: 1.2px solid #cbd5e1;
+      white-space: nowrap;
     }
 
     .badge-time-writebox .time-icon {
-      font-size: 13px;
+      font-size: 12.5px;
       line-height: 1;
     }
 
@@ -786,13 +791,13 @@ async function buildAll() {
     }
 
     .write-box-time {
-      width: 56px;
-      height: 20px;
+      width: 48px;
+      height: 19px;
     }
 
     .write-box-servilleta {
-      width: 80px;
-      height: 21px;
+      width: 72px;
+      height: 20px;
       margin-left: 2px;
     }
 
@@ -925,19 +930,23 @@ async function buildAll() {
       justify-content: space-between;
       border-top: 1px solid #f1f5f9;
       padding-top: 5px;
-      gap: 6px;
+      gap: 5px;
     }
 
     .servilleta-box {
       display: flex;
       align-items: center;
-      gap: 5px;
-      font-size: 13.5px;
+      flex-wrap: wrap;
+      row-gap: 2px;
+      column-gap: 4px;
+      font-size: 12.5px;
+      flex: 1;
+      min-width: 0;
     }
 
     .serv-label {
       color: #64748b;
-      font-size: 12.5px;
+      font-size: 11.5px;
       font-weight: 600;
     }
 
@@ -946,20 +955,22 @@ async function buildAll() {
       color: #0f172a;
       display: inline-flex;
       align-items: center;
-      gap: 4px;
-      font-size: 13.5px;
+      gap: 3px;
+      font-size: 12.5px;
+      white-space: nowrap;
     }
 
     .dot {
-      width: 9px;
-      height: 9px;
+      width: 8px;
+      height: 8px;
       border-radius: 9999px;
       display: inline-block;
       border: 1px solid rgba(0,0,0,0.18);
+      flex-shrink: 0;
     }
 
     .badge-pending {
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 800;
       color: #b45309;
       background: #fef3c7;
@@ -973,14 +984,16 @@ async function buildAll() {
       flex-direction: column;
       align-items: flex-end;
       gap: 2px;
+      flex-shrink: 0;
     }
 
     .plates-title {
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 800;
       color: #64748b;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.04em;
       text-transform: uppercase;
+      white-space: nowrap;
     }
 
     .plates-list {
@@ -991,34 +1004,34 @@ async function buildAll() {
     }
 
     .plate-deg {
-      font-size: 13.5px;
+      font-size: 12.5px;
       font-weight: 800;
       color: #1d4ed8;
       background: #eff6ff;
       border: 1.2px solid #bfdbfe;
-      padding: 2.5px 8px;
+      padding: 2px 7px;
       border-radius: 5px;
       white-space: nowrap;
     }
 
     .plate-ped {
-      font-size: 13.5px;
+      font-size: 12.5px;
       font-weight: 900;
       color: #c2410c;
       background: #fff7ed;
       border: 1.2px solid #fed7aa;
-      padding: 2.5px 8px;
+      padding: 2px 7px;
       border-radius: 5px;
       white-space: nowrap;
     }
 
     .plate-serv {
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 800;
       color: #047857;
       background: #ecfdf5;
       border: 1.2px solid #a7f3d0;
-      padding: 2.5px 8px;
+      padding: 2px 7px;
       border-radius: 5px;
       white-space: nowrap;
     }
