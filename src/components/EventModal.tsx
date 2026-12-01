@@ -7,6 +7,7 @@ import { getSelectedServilletas, formatServilletasForSave } from '../utils/servi
 import { notify } from '../utils/toastHelper';
 import { fetchSupabaseEventEvidence } from '../lib/supabase';
 import { getEventEvidenceFromIDB, saveSingleEventPhotoToIDB } from '../utils/offlineStorage';
+import { scanFichaWithAI } from '../utils/scanFichaClient';
 import { ImageCropperModal } from './ImageCropperModal';
 import { EvidenceLightboxModal } from './EvidenceLightboxModal';
 import { 
@@ -29,7 +30,9 @@ import {
   Eye,
   FileText,
   Ban,
-  AlertCircle
+  AlertCircle,
+  Sparkles,
+  Loader2
 } from 'lucide-react';
 
 interface EventModalProps {
@@ -40,6 +43,7 @@ interface EventModalProps {
   onClose: () => void;
   onSave: (event: CalendarEvent) => void;
   onDelete?: (id: string) => void;
+  autoScanOnOpen?: boolean;
 }
 
 export const EventModal: React.FC<EventModalProps> = ({
@@ -50,6 +54,7 @@ export const EventModal: React.FC<EventModalProps> = ({
   onClose,
   onSave,
   onDelete,
+  autoScanOnOpen = false,
 }) => {
 
   useEscapeKey(onClose, isOpen);
@@ -120,9 +125,13 @@ export const EventModal: React.FC<EventModalProps> = ({
   const [cropperOpen, setCropperOpen] = useState(false);
   const [rawImageForCropper, setRawImageForCropper] = useState<string>('');
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [isScanningFicha, setIsScanningFicha] = useState(false);
+  const [scanResultBanner, setScanResultBanner] = useState<{ warnings: string[]; ok: boolean } | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cropperPurposeRef = useRef<'evidence' | 'scan'>('evidence');
+  const hasAutoScannedRef = useRef(false);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -139,8 +148,95 @@ export const EventModal: React.FC<EventModalProps> = ({
     e.target.value = '';
   };
 
+  const runAiScanOnImage = async (imgBase64: string) => {
+    if (!imgBase64 || isScanningFicha) return;
+    setIsScanningFicha(true);
+    setScanResultBanner(null);
+
+    try {
+      const currentFallbackDate =
+        (startDate && startDate.substring(0, 10)) ||
+        (event?.startDate && event.startDate.substring(0, 10)) ||
+        getFormattedNow().substring(0, 10);
+
+      const result = await scanFichaWithAI({
+        imageBase64: imgBase64,
+        locales,
+        menuOptions,
+        fallbackDate: currentFallbackDate,
+      });
+
+      if (result.localId) {
+        setLocalId(result.localId);
+        setCustomLocalName('');
+      } else if (result.localName) {
+        setLocalId('');
+        setCustomLocalName(result.localName);
+      }
+
+      if (result.title) {
+        setTitle(result.title);
+      }
+
+      setStartDate((prev) => {
+        const curDate = prev ? prev.substring(0, 10) : getFormattedNow().substring(0, 10);
+        const curTime = prev && prev.length >= 16 ? prev.substring(11, 16) : '09:00';
+        const nextDate = result.date && /^\d{4}-\d{2}-\d{2}$/.test(result.date) ? result.date : curDate;
+        const nextTime = result.time && /^\d{2}:\d{2}$/.test(result.time) ? result.time : curTime;
+        return `${nextDate}T${nextTime}`;
+      });
+      setIsDatePending(Boolean(result.isDatePending));
+      setIsTimePending(Boolean(result.isTimePending));
+
+      setDish((prev) => {
+        const servilletasUpdate =
+          result.servilletas && result.servilletas.length > 0
+            ? formatServilletasForSave(result.servilletas.slice(0, 2))
+            : {};
+
+        return {
+          ...prev,
+          proteina: result.proteina || prev.proteina || '',
+          salsa: result.salsa || prev.salsa || '',
+          carbohidrato: result.carbohidrato || prev.carbohidrato || '',
+          guarnicion: result.guarnicion || prev.guarnicion || '',
+          ensalada: result.ensalada || prev.ensalada || '',
+          ...servilletasUpdate,
+        };
+      });
+
+      if (result.platosContratadosFormula) {
+        setContratadosFormula(result.platosContratadosFormula);
+      }
+      if (result.platosConfirmadosFormula) {
+        setConfirmadosFormula(result.platosConfirmadosFormula);
+      }
+      if (result.platosServidosFormula) {
+        setServidosFormula(result.platosServidosFormula);
+      }
+      if (result.description) {
+        setDescription(result.description);
+      }
+
+      const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+      setScanResultBanner({ ok: true, warnings });
+      if (warnings.length > 0) {
+        notify.warning('Ficha escaneada con observaciones', 'Revisa los avisos antes de guardar el evento.');
+      } else {
+        notify.success('Ficha interpretada con IA', 'Verifica los campos y presiona Guardar Evento.');
+      }
+    } catch (err: any) {
+      const message = err?.message || 'No se pudo leer la ficha con IA.';
+      setScanResultBanner({ ok: false, warnings: [message] });
+      notify.error('Error al escanear ficha', message);
+    } finally {
+      setIsScanningFicha(false);
+    }
+  };
+
   useEffect(() => {
     if (isOpen && event) {
+      setScanResultBanner(null);
       setTitle(event.title || '');
       setLocalId(event.localId || (locales[0]?.id || ''));
       setCustomLocalName(event.localName || '');
@@ -207,6 +303,22 @@ export const EventModal: React.FC<EventModalProps> = ({
       }
     }
   }, [isOpen, event, locales]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      hasAutoScannedRef.current = false;
+      cropperPurposeRef.current = 'evidence';
+      setScanResultBanner(null);
+      setIsScanningFicha(false);
+      return;
+    }
+
+    const initialPhoto = event?.dish?.evidencePhoto || event?.evidencePhoto;
+    if (autoScanOnOpen && initialPhoto && !hasAutoScannedRef.current) {
+      hasAutoScannedRef.current = true;
+      runAiScanOnImage(initialPhoto);
+    }
+  }, [isOpen, autoScanOnOpen, event]);
 
   if (!isOpen || !event) return null;
   
@@ -355,10 +467,18 @@ export const EventModal: React.FC<EventModalProps> = ({
             </h3>
             <select
               id="event-local-select"
-              value={localId}
-              onChange={(e) => setLocalId(e.target.value)}
+              value={selectedLocal ? localId : ''}
+              onChange={(e) => {
+                setLocalId(e.target.value);
+                if (e.target.value) setCustomLocalName('');
+              }}
               className="px-2 py-1 text-xs sm:text-sm font-bold rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-blue-500 cursor-pointer shadow-2xs hover:border-blue-400 transition truncate max-w-[120px] sm:max-w-xs min-w-0"
             >
+              {!selectedLocal && (
+                <option value="">
+                  {customLocalName ? `Sin coincidencia: ${customLocalName}` : 'Seleccionar local...'}
+                </option>
+              )}
               {locales.map((loc) => (
                 <option key={loc.id} value={loc.id}>
                   {loc.name}
@@ -379,6 +499,95 @@ export const EventModal: React.FC<EventModalProps> = ({
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
           <div className="p-5 sm:p-6 overflow-y-auto space-y-4 text-sm flex-1">
+
+            {/* Banner compacto Escáner IA de Ficha */}
+            <div className="p-3 rounded-2xl border border-indigo-200/80 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/25 flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
+                    {isScanningFicha ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-indigo-950 dark:text-indigo-100 leading-tight">
+                      {isScanningFicha ? 'Analizando ficha escrita a mano con IA...' : 'Escanear Ficha con IA'}
+                    </div>
+                    <div className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 leading-tight">
+                      {isScanningFicha
+                        ? 'Interpretando local, menú, platos y adjuntando la foto como evidencia.'
+                        : 'Autocompleta el formulario desde una foto y la guarda como evidencia.'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isScanningFicha}
+                    onClick={() => {
+                      cropperPurposeRef.current = 'scan';
+                      cameraInputRef.current?.click();
+                    }}
+                    className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    Tomar Foto
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isScanningFicha}
+                    onClick={() => {
+                      cropperPurposeRef.current = 'scan';
+                      fileInputRef.current?.click();
+                    }}
+                    className="px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-200 bg-white dark:bg-gray-800 hover:bg-indigo-100/70 dark:hover:bg-gray-700 border border-indigo-200 dark:border-indigo-700 disabled:opacity-50 rounded-lg flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Subir Foto
+                  </button>
+                </div>
+              </div>
+
+              {scanResultBanner && (
+                <div
+                  className={`flex items-start justify-between gap-2 px-3 py-2 rounded-xl text-xs border ${
+                    !scanResultBanner.ok
+                      ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
+                      : scanResultBanner.warnings.length > 0
+                        ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                        : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                  }`}
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-bold">
+                      {!scanResultBanner.ok
+                        ? 'Error al escanear ficha'
+                        : scanResultBanner.warnings.length > 0
+                          ? 'Ficha autocompletada (revisar observaciones):'
+                          : 'Ficha autocompletada correctamente y adjuntada en Evidencia.'}
+                    </div>
+                    {scanResultBanner.warnings.length > 0 && (
+                      <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                        {scanResultBanner.warnings.map((w, idx) => (
+                          <li key={idx}>{w}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setScanResultBanner(null)}
+                    className="p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 shrink-0 cursor-pointer"
+                    title="Ocultar aviso"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
           
             {/* Selector de Estado del Evento: Visible al editar un evento existente */}
             {Boolean(event?.id) && (
@@ -983,11 +1192,12 @@ export const EventModal: React.FC<EventModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-1.5 pt-1">
-                      <div className="flex items-center gap-1.5">
+                    <div className="flex items-center justify-between gap-1.5 pt-1 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <button
                           type="button"
                           onClick={() => {
+                            cropperPurposeRef.current = 'evidence';
                             setRawImageForCropper(evidencePhoto);
                             setCropperOpen(true);
                           }}
@@ -998,11 +1208,28 @@ export const EventModal: React.FC<EventModalProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => cameraInputRef.current?.click()}
+                          onClick={() => {
+                            cropperPurposeRef.current = 'evidence';
+                            cameraInputRef.current?.click();
+                          }}
                           className="px-2.5 py-1.5 text-[11px] font-medium text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-lg flex items-center gap-1 transition cursor-pointer"
                         >
                           <Camera className="w-3.5 h-3.5 text-emerald-500" />
                           Reemplazar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isScanningFicha}
+                          onClick={() => runAiScanOnImage(evidencePhoto)}
+                          className="px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 border border-indigo-200 dark:border-indigo-800 disabled:opacity-50 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                          title="Interpretar esta foto con IA para rellenar el formulario"
+                        >
+                          {isScanningFicha ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                          )}
+                          Leer con IA
                         </button>
                       </div>
 
@@ -1020,7 +1247,10 @@ export const EventModal: React.FC<EventModalProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => cameraInputRef.current?.click()}
+                      onClick={() => {
+                        cropperPurposeRef.current = 'evidence';
+                        cameraInputRef.current?.click();
+                      }}
                       className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border border-dashed border-blue-300 dark:border-blue-700/60 bg-blue-50/50 dark:bg-blue-950/20 hover:bg-blue-100/50 dark:hover:bg-blue-900/30 text-blue-700 dark:text-blue-300 transition cursor-pointer group"
                     >
                       <div className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center group-hover:scale-110 transition-transform">
@@ -1032,7 +1262,10 @@ export const EventModal: React.FC<EventModalProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
+                      onClick={() => {
+                        cropperPurposeRef.current = 'evidence';
+                        fileInputRef.current?.click();
+                      }}
                       className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl border border-dashed border-gray-300 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900/30 hover:bg-gray-100 dark:hover:bg-gray-800/50 text-gray-700 dark:text-gray-300 transition cursor-pointer group"
                     >
                       <div className="w-8 h-8 rounded-full bg-gray-200 dark:bg-gray-800 flex items-center justify-center group-hover:scale-110 transition-transform">
@@ -1078,10 +1311,15 @@ export const EventModal: React.FC<EventModalProps> = ({
               <button
                 type="submit"
                 id="save-event-submit-btn"
-                className="flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition cursor-pointer"
+                disabled={isScanningFicha}
+                className="flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg shadow-sm transition cursor-pointer"
               >
-                <Check className="w-4 h-4" />
-                Guardar Evento
+                {isScanningFicha ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Check className="w-4 h-4" />
+                )}
+                {isScanningFicha ? 'Escaneando...' : 'Guardar Evento'}
               </button>
             </div>
           </div>
@@ -1097,12 +1335,15 @@ export const EventModal: React.FC<EventModalProps> = ({
         onConfirm={(croppedBase64) => {
           setEvidencePhoto(croppedBase64);
           setCropperOpen(false);
+          if (cropperPurposeRef.current === 'scan') {
+            cropperPurposeRef.current = 'evidence';
+            runAiScanOnImage(croppedBase64);
+          }
         }}
-        onCropComplete={(croppedBase64) => {
-          setEvidencePhoto(croppedBase64);
+        onClose={() => {
+          cropperPurposeRef.current = 'evidence';
           setCropperOpen(false);
         }}
-        onClose={() => setCropperOpen(false)}
       />
 
       {/* Modal Lightbox a pantalla completa para inspeccionar firmas/apuntes */}

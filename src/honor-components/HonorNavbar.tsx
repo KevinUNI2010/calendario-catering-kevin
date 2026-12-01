@@ -8,7 +8,8 @@ import {
   Search, 
   Plus,
   BarChart2,
-  Sparkles
+  Sparkles,
+  Camera
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -22,6 +23,7 @@ interface NavbarProps {
   onSearchChange: (q: string) => void;
   onToggleSidebar: () => void;
   onWeeklySummary: () => void;
+  onScanFicha?: () => void;
   role?: string;
 }
 
@@ -36,6 +38,7 @@ export const HonorNavbar: React.FC<NavbarProps> = ({
   onSearchChange,
   onToggleSidebar,
   onWeeklySummary,
+  onScanFicha,
   role
 }) => {
   const monthName = MONTH_NAMES_ES[currentDate.getMonth()];
@@ -118,9 +121,22 @@ export const HonorNavbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Right section: View Mode, Create Button */}
+      {/* Right section: Scan Ficha (Admin), View Mode, Summary */}
       <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
         
+        {role === 'admin' && onScanFicha && (
+          <button
+            type="button"
+            id="navbar-scan-ficha-btn"
+            onClick={onScanFicha}
+            className="flex items-center justify-center gap-1.5 p-1.5 sm:px-3 sm:py-1.5 text-xs font-semibold rounded-full sm:rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition cursor-pointer shrink-0 shadow-[0_2px_8px_rgba(37,99,235,0.22)]"
+            title="Escanear Ficha con IA (Foto → Evento)"
+          >
+            <Camera className="w-4 h-4" />
+            <span className="hidden sm:inline">Escanear Ficha</span>
+          </button>
+        )}
+
         {(role === 'admin' || role === 'dueño') && (
           <button
             type="button"

@@ -41,6 +41,8 @@ import { DailyMenuSummaryModal } from './components/DailyMenuSummaryModal';
 import { SummaryConfigModal } from './components/SummaryConfigModal';
 import { AccessManagementModal } from './components/AccessManagementModal';
 import { HonorDayDetailsModal } from './honor-components/HonorDayDetailsModal';
+import { ScanFichaQuickModal } from './components/ScanFichaQuickModal';
+import { buildScannedEventDraft } from './utils/scanFichaClient';
 import { RagFloatingButton } from './components/rag/RagFloatingButton';
 import { RagChatModal } from './components/rag/RagChatModal';
 import { 
@@ -173,6 +175,8 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
   });
   const [isSummaryConfigOpen, setIsSummaryConfigOpen] = useState(false);
   const [isRagChatOpen, setIsRagChatOpen] = useState(false);
+  const [isQuickScanOpen, setIsQuickScanOpen] = useState(false);
+  const [autoScanOnModalOpen, setAutoScanOnModalOpen] = useState(false);
 
   // Sync with Supabase Database and Realtime if credentials are provided (Vercel-ready)
   useEffect(() => {
@@ -575,6 +579,7 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
   };
 
   const handleCreateEventOnDate = (date: Date) => {
+    setAutoScanOnModalOpen(false);
     setEventForEditModal({
       startDate: formatISO(date, 9, 0),
       endDate: formatISO(date, 11, 0),
@@ -586,6 +591,7 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
   };
 
   const handleCreateEventOnDateHour = (date: Date, hour: number) => {
+    setAutoScanOnModalOpen(false);
     setEventForEditModal({
       startDate: formatISO(date, hour, 0),
       endDate: formatISO(date, hour + 1, 30),
@@ -645,6 +651,7 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
         onSearchChange={setSearchQuery}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         onWeeklySummary={() => setIsSummaryConfigOpen(true)}
+        onScanFicha={session.role === 'admin' ? () => setIsQuickScanOpen(true) : undefined}
         role={session.role}
       />
 
@@ -724,7 +731,10 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
             <AgendaView
               events={filteredEvents}
               onSelectEvent={handleSelectEvent}
-              onOpenFullEdit={(evt) => setEventForEditModal(evt)}
+              onOpenFullEdit={(evt) => {
+                setAutoScanOnModalOpen(false);
+                setEventForEditModal(evt);
+              }}
               onDeleteEvent={handleDeleteEvent}
               role={session.role}
             />
@@ -750,6 +760,7 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
           onQuickUpdate={handleQuickUpdate}
           onOpenFullEdit={(evt) => {
             setSelectedEventForSummary(null);
+            setAutoScanOnModalOpen(false);
             setEventForEditModal(evt);
           }}
           onDelete={handleDeleteEvent}
@@ -764,9 +775,26 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
           event={eventForEditModal}
           locales={locales}
           menuOptions={menuOptions}
-          onClose={() => setEventForEditModal(null)}
+          autoScanOnOpen={autoScanOnModalOpen}
+          onClose={() => {
+            setEventForEditModal(null);
+            setAutoScanOnModalOpen(false);
+          }}
           onSave={handleSaveFullEvent}
           onDelete={handleDeleteEvent}
+        />
+      )}
+
+      {/* Escaneo rápido de Ficha (Opción A: 1 por ficha) - Solo Administradores */}
+      {session.role === 'admin' && (
+        <ScanFichaQuickModal
+          isOpen={isQuickScanOpen}
+          onClose={() => setIsQuickScanOpen(false)}
+          onPhotoReady={(croppedBase64) => {
+            setIsQuickScanOpen(false);
+            setAutoScanOnModalOpen(true);
+            setEventForEditModal(buildScannedEventDraft(currentDate, locales, croppedBase64));
+          }}
         />
       )}
 

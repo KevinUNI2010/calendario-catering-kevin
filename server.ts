@@ -10,6 +10,7 @@ import { INITIAL_EVENTS, DEFAULT_LOCALES } from './src/data/seedData';
 import { CalendarEvent, Local, EmailLog } from './src/types';
 import { processRagQuery } from './src/server/ragHandler';
 import pinAuthHandler from './api/pin-auth';
+import scanFichaHandler from './api/scan-ficha';
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -256,6 +257,11 @@ app.get('/api/health', (req, res) => {
 // PIN Authentication & Signed 30-day Session Endpoint
 app.all('/api/pin-auth', (req, res) => {
   return pinAuthHandler(req as any, res as any);
+});
+
+// Scan Handwritten Ficha via Gemini Vision (Admin only)
+app.all('/api/scan-ficha', (req, res) => {
+  return scanFichaHandler(req as any, res as any);
 });
 
 // POST RAG AI Query (Local Dev)
