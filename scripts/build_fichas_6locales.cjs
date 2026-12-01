@@ -304,13 +304,32 @@ function renderEmptySlot() {
   return `<div class="empty-slot"></div>`;
 }
 
+const START_DATE = '2026-11-30';
+const END_DATE = '2026-12-31';
+
+function buildDateRangeKeys(startIso, endIso) {
+  const keys = [];
+  const [sy, sm, sd] = startIso.split('-').map(Number);
+  const [ey, em, ed] = endIso.split('-').map(Number);
+  const cur = new Date(sy, sm - 1, sd);
+  const end = new Date(ey, em - 1, ed);
+  while (cur <= end) {
+    const y = cur.getFullYear();
+    const m = String(cur.getMonth() + 1).padStart(2, '0');
+    const d = String(cur.getDate()).padStart(2, '0');
+    keys.push(`${y}-${m}-${d}`);
+    cur.setDate(cur.getDate() + 1);
+  }
+  return keys;
+}
+
 async function buildAll() {
-  console.log('1. Conectando a Supabase para descargar eventos del 20 de Noviembre al 31 de Diciembre...');
+  console.log(`1. Conectando a Supabase para descargar eventos del ${START_DATE} al ${END_DATE}...`);
   const { data: events, error } = await sb
     .from('events')
     .select('*')
-    .gte('start_date', '2026-11-20T00:00:00')
-    .lte('start_date', '2026-12-31T23:59:59')
+    .gte('start_date', `${START_DATE}T00:00:00`)
+    .lte('start_date', `${END_DATE}T23:59:59`)
     .order('start_date', { ascending: true });
 
   if (error) {
@@ -321,13 +340,8 @@ async function buildAll() {
   console.log(`Eventos recuperados: ${events.length}`);
 
   const byDate = {};
-  for (let day = 20; day <= 30; day++) {
-    const dStr = day < 10 ? '0' + day : String(day);
-    byDate[`2026-11-${dStr}`] = [];
-  }
-  for (let day = 1; day <= 31; day++) {
-    const dStr = day < 10 ? '0' + day : String(day);
-    byDate[`2026-12-${dStr}`] = [];
+  for (const dateKey of buildDateRangeKeys(START_DATE, END_DATE)) {
+    byDate[dateKey] = [];
   }
 
   for (const ev of events) {
@@ -391,7 +405,7 @@ async function buildAll() {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Fichas de Cocina A4 - 20 de Noviembre al 31 de Diciembre (6 por Hoja)</title>
+  <title>Fichas de Cocina A4 - 30 de Noviembre al 31 de Diciembre (6 por Hoja)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800;900&display=swap" rel="stylesheet">
@@ -1044,9 +1058,9 @@ async function buildAll() {
     <div class="no-print-row">
       <div class="no-print-info">
         <h1>
-          <span>📋 Fichas de Cocina A4 (20 de Noviembre al 31 de Diciembre)</span>
+          <span>📋 Fichas de Cocina A4 (30 de Noviembre al 31 de Diciembre)</span>
         </h1>
-        <p>${events.length} eventos distribuidos en ${totalPages} días (${totalPages} páginas A4). Cuadrícula de 6 recuadros por hoja (calce exacto A4 con mayor tamaño y legibilidad).</p>
+        <p>${events.length} eventos distribuidos en ${totalPages} días (${totalPages} páginas A4). Cuadrícula de 6 recuadros por hoja (calce exacto A4, fecha +4px y margen izquierdo 16mm para anillado).</p>
       </div>
       <div class="controls-group">
         <button class="btn-print" onclick="window.print()">
@@ -1071,20 +1085,18 @@ async function buildAll() {
 </html>`;
 
   // Write HTML files
-  const htmlPathPlantillas = path.join(ROOT_DIR, 'plantillas_impresion', 'Fichas_Cocina_20_al_30_Noviembre.html');
-  const htmlPathPlantillasDic = path.join(ROOT_DIR, 'plantillas_impresion', 'Fichas_Cocina_20_Nov_al_31_Dic.html');
+  const htmlPathPlantillas = path.join(ROOT_DIR, 'plantillas_impresion', 'Fichas_Cocina_30_Nov_al_31_Dic.html');
   const htmlPathPublic = path.join(ROOT_DIR, 'public', 'fichas-cocina.html');
-  const htmlPathPublicLong = path.join(ROOT_DIR, 'public', 'Fichas_Cocina_20_Nov_al_31_Dic.html');
+  const htmlPathPublicRange = path.join(ROOT_DIR, 'public', 'Fichas_Cocina_30_Nov_al_31_Dic.html');
   const htmlPathDist = path.join(ROOT_DIR, 'dist', 'fichas-cocina.html');
-  const htmlPathDistLong = path.join(ROOT_DIR, 'dist', 'Fichas_Cocina_20_Nov_al_31_Dic.html');
+  const htmlPathDistRange = path.join(ROOT_DIR, 'dist', 'Fichas_Cocina_30_Nov_al_31_Dic.html');
 
   fs.writeFileSync(htmlPathPlantillas, fullHtml, 'utf-8');
-  fs.writeFileSync(htmlPathPlantillasDic, fullHtml, 'utf-8');
   fs.writeFileSync(htmlPathPublic, fullHtml, 'utf-8');
-  fs.writeFileSync(htmlPathPublicLong, fullHtml, 'utf-8');
+  fs.writeFileSync(htmlPathPublicRange, fullHtml, 'utf-8');
   if (fs.existsSync(path.join(ROOT_DIR, 'dist'))) {
     fs.writeFileSync(htmlPathDist, fullHtml, 'utf-8');
-    fs.writeFileSync(htmlPathDistLong, fullHtml, 'utf-8');
+    fs.writeFileSync(htmlPathDistRange, fullHtml, 'utf-8');
   }
 
   console.log(`3. Generando PDF A4 de ${totalPages} páginas con Puppeteer...`);
@@ -1098,12 +1110,11 @@ async function buildAll() {
   await page.setViewport({ width: 1280, height: 1800 });
   await page.goto('file:///' + htmlPathPlantillas.replace(/\\/g, '/'), { waitUntil: 'networkidle0' });
 
-  const pdfPathPlantillas = path.join(ROOT_DIR, 'plantillas_impresion', 'Fichas_Cocina_20_al_30_Noviembre.pdf');
-  const pdfPathPlantillasDic = path.join(ROOT_DIR, 'plantillas_impresion', 'Fichas_Cocina_20_Nov_al_31_Dic.pdf');
+  const pdfPathPlantillas = path.join(ROOT_DIR, 'plantillas_impresion', 'Fichas_Cocina_30_Nov_al_31_Dic.pdf');
   const pdfPathPublic = path.join(ROOT_DIR, 'public', 'fichas-cocina.pdf');
-  const pdfPathPublicLong = path.join(ROOT_DIR, 'public', 'Fichas_Cocina_20_Nov_al_31_Dic.pdf');
+  const pdfPathPublicRange = path.join(ROOT_DIR, 'public', 'Fichas_Cocina_30_Nov_al_31_Dic.pdf');
   const pdfPathDist = path.join(ROOT_DIR, 'dist', 'fichas-cocina.pdf');
-  const pdfPathDistLong = path.join(ROOT_DIR, 'dist', 'Fichas_Cocina_20_Nov_al_31_Dic.pdf');
+  const pdfPathDistRange = path.join(ROOT_DIR, 'dist', 'Fichas_Cocina_30_Nov_al_31_Dic.pdf');
 
   await page.pdf({
     path: pdfPathPlantillas,
@@ -1112,84 +1123,35 @@ async function buildAll() {
     margin: { top: '0mm', right: '0mm', bottom: '0mm', left: '0mm' }
   });
 
-  fs.copyFileSync(pdfPathPlantillas, pdfPathPlantillasDic);
   fs.copyFileSync(pdfPathPlantillas, pdfPathPublic);
-  fs.copyFileSync(pdfPathPlantillas, pdfPathPublicLong);
+  fs.copyFileSync(pdfPathPlantillas, pdfPathPublicRange);
   if (fs.existsSync(path.join(ROOT_DIR, 'dist'))) {
     fs.copyFileSync(pdfPathPlantillas, pdfPathDist);
-    fs.copyFileSync(pdfPathPlantillas, pdfPathDistLong);
+    fs.copyFileSync(pdfPathPlantillas, pdfPathDistRange);
   }
   console.log('PDF generado exitosamente en plantillas_impresion y public.');
 
   console.log('4. Generando capturas PNG de vista previa de las hojas...');
-  // Screenshot of Martes 8 de Diciembre (Notas de cocina / descripciones)
-  const page08Dic = await page.$('#page-2026-12-08 .a4-page');
-  if (page08Dic) {
-    const png08PathPlantillas = path.join(ROOT_DIR, 'plantillas_impresion', 'Fichas_Cocina_08_Diciembre_Desc.png');
-    const png08PathPublic = path.join(ROOT_DIR, 'public', 'fichas-cocina-08dic.png');
-    const png08PathDist = path.join(ROOT_DIR, 'dist', 'fichas-cocina-08dic.png');
-    await page08Dic.screenshot({ path: png08PathPlantillas });
-    fs.copyFileSync(png08PathPlantillas, png08PathPublic);
-    if (fs.existsSync(path.join(ROOT_DIR, 'dist'))) {
-      fs.copyFileSync(png08PathPlantillas, png08PathDist);
-    }
-    console.log('Captura de 08 Diciembre (Notas de cocina) guardada.');
-  }
+  const previewTargets = [
+    { selector: '#page-2026-11-30 .a4-page', plantillas: 'Fichas_Cocina_30_Noviembre_Hoy.png', publicFile: 'fichas-cocina-30nov.png' },
+    { selector: '#page-2026-12-08 .a4-page', plantillas: 'Fichas_Cocina_08_Diciembre_Desc.png', publicFile: 'fichas-cocina-08dic.png' },
+    { selector: '#page-2026-12-17 .a4-page', plantillas: 'Fichas_Cocina_17_Diciembre_6Eventos.png', publicFile: 'fichas-cocina-17dic.png' },
+    { selector: '#page-2026-12-23 .a4-page', plantillas: 'Fichas_Cocina_23_Diciembre_6Eventos.png', publicFile: 'fichas-cocina-23dic.png' },
+    { selector: '#page-2026-12-30 .a4-page', plantillas: 'Fichas_Cocina_30_Diciembre_4Eventos.png', publicFile: 'fichas-cocina-30dic.png' },
+  ];
 
-  // Screenshot of Jueves 17 de Diciembre (6 eventos completos)
-  const page17Dic = await page.$('#page-2026-12-17 .a4-page');
-  if (page17Dic) {
-    const png17PathPlantillas = path.join(ROOT_DIR, 'plantillas_impresion', 'Fichas_Cocina_17_Diciembre_6Eventos.png');
-    const png17PathPublic = path.join(ROOT_DIR, 'public', 'fichas-cocina-17dic.png');
-    const png17PathDist = path.join(ROOT_DIR, 'dist', 'fichas-cocina-17dic.png');
-    await page17Dic.screenshot({ path: png17PathPlantillas });
-    fs.copyFileSync(png17PathPlantillas, png17PathPublic);
+  for (const target of previewTargets) {
+    const el = await page.$(target.selector);
+    if (!el) continue;
+    const plantillasPng = path.join(ROOT_DIR, 'plantillas_impresion', target.plantillas);
+    const publicPng = path.join(ROOT_DIR, 'public', target.publicFile);
+    const distPng = path.join(ROOT_DIR, 'dist', target.publicFile);
+    await el.screenshot({ path: plantillasPng });
+    fs.copyFileSync(plantillasPng, publicPng);
     if (fs.existsSync(path.join(ROOT_DIR, 'dist'))) {
-      fs.copyFileSync(png17PathPlantillas, png17PathDist);
+      fs.copyFileSync(plantillasPng, distPng);
     }
-    console.log('Captura de 17 Diciembre (6 eventos) guardada.');
-  }
-
-  // Screenshot of Sábado 28 de Noviembre (id: page-2026-11-28)
-  const page28Nov = await page.$('#page-2026-11-28 .a4-page');
-  if (page28Nov) {
-    const png28PathPlantillas = path.join(ROOT_DIR, 'plantillas_impresion', 'Fichas_Cocina_28_Noviembre_P4.png');
-    const png28PathPublic = path.join(ROOT_DIR, 'public', 'fichas-cocina-28nov.png');
-    const png28PathDist = path.join(ROOT_DIR, 'dist', 'fichas-cocina-28nov.png');
-    await page28Nov.screenshot({ path: png28PathPlantillas });
-    fs.copyFileSync(png28PathPlantillas, png28PathPublic);
-    if (fs.existsSync(path.join(ROOT_DIR, 'dist'))) {
-      fs.copyFileSync(png28PathPlantillas, png28PathDist);
-    }
-    console.log('Captura de 28 Noviembre (6 locales/recuadros) guardada.');
-  }
-
-  // Screenshot of Domingo 22 de Noviembre (Berthol - Villa Santiago)
-  const page22Nov = await page.$('#page-2026-11-22 .a4-page');
-  if (page22Nov) {
-    const png22Path = path.join(ROOT_DIR, 'plantillas_impresion', 'Fichas_Cocina_22_Noviembre_Berthol.png');
-    const png22Public = path.join(ROOT_DIR, 'public', 'fichas-cocina-22nov.png');
-    const png22Dist = path.join(ROOT_DIR, 'dist', 'fichas-cocina-22nov.png');
-    await page22Nov.screenshot({ path: png22Path });
-    fs.copyFileSync(png22Path, png22Public);
-    if (fs.existsSync(path.join(ROOT_DIR, 'dist'))) {
-      fs.copyFileSync(png22Path, png22Dist);
-    }
-    console.log('Captura de 22 Noviembre (Berthol) guardada.');
-  }
-
-  // Screenshot of Viernes 27 de Noviembre (Villa Santiago - Inst Ciber)
-  const page27Nov = await page.$('#page-2026-11-27 .a4-page');
-  if (page27Nov) {
-    const png27PathPlantillas = path.join(ROOT_DIR, 'plantillas_impresion', 'Fichas_Cocina_27_Noviembre_P3.png');
-    const png27PathPublic = path.join(ROOT_DIR, 'public', 'fichas-cocina-27nov.png');
-    const png27PathDist = path.join(ROOT_DIR, 'dist', 'fichas-cocina-27nov.png');
-    await page27Nov.screenshot({ path: png27PathPlantillas });
-    fs.copyFileSync(png27PathPlantillas, png27PathPublic);
-    if (fs.existsSync(path.join(ROOT_DIR, 'dist'))) {
-      fs.copyFileSync(png27PathPlantillas, png27PathDist);
-    }
-    console.log('Captura de 27 Noviembre (Villa Santiago) guardada.');
+    console.log(`Captura guardada: ${target.plantillas}`);
   }
 
   await browser.close();
