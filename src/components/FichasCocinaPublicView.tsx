@@ -2,10 +2,11 @@ import React, { useState } from 'react';
 import { FileText, Printer, Download, Eye, Calendar, Sparkles, ArrowLeft } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
-type PreviewKey = 'nov30' | 'dic08' | 'dic17' | 'dic23' | 'dic30';
+type PreviewKey = 'nov30' | 'dic01' | 'dic08' | 'dic17' | 'dic23' | 'dic30';
 
 const PREVIEW_TABS: Array<{ key: PreviewKey; label: string; src: string }> = [
   { key: 'nov30', label: '30 Nov (Hoy)', src: '/fichas-cocina-30nov.png' },
+  { key: 'dic01', label: '1 Dic (Plantilla)', src: '/fichas-cocina-01dic.png' },
   { key: 'dic08', label: '8 Dic (Notas 📝)', src: '/fichas-cocina-08dic.png' },
   { key: 'dic17', label: '17 Dic (6 eventos)', src: '/fichas-cocina-17dic.png' },
   { key: 'dic23', label: '23 Dic (6 eventos)', src: '/fichas-cocina-23dic.png' },
@@ -66,7 +67,7 @@ export const FichasCocinaPublicView: React.FC = () => {
               Fichas de Cocina A4 (30 Nov al 31 Dic)
             </h2>
             <p className="text-sm text-blue-100 max-w-xl leading-relaxed">
-              32 páginas A4 (1 hoja por día) con margen izquierdo amplio (16 mm) listo para imprimir y anillar, fecha +4 px más grande, íconos sobre fondo blanco, notas de cocina 📝 y recuadros pendientes en blanco limpio.
+              32 páginas A4 (1 hoja por día) con margen izquierdo amplio (16 mm) listo para imprimir y anillar, fecha +4 px más grande, íconos sobre fondo blanco, notas de cocina 📝 y recuadros vacíos listos como plantilla para rellenar.
             </p>
 
             {/* Action buttons */}
@@ -107,7 +108,7 @@ export const FichasCocinaPublicView: React.FC = () => {
             </div>
             <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
               <div className="text-slate-400 font-medium">Mar 1 Dic</div>
-              <div className="font-bold text-slate-600 dark:text-slate-300">0 eventos (En blanco)</div>
+              <div className="font-bold text-slate-600 dark:text-slate-300">0 eventos (Plantilla)</div>
             </div>
             <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900">
               <div className="text-blue-500 font-bold">2 al 7 Dic</div>

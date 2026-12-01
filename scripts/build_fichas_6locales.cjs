@@ -215,6 +215,21 @@ function isPendingOrEmpty(val) {
   return false;
 }
 
+function renderMenuList(items, localColor, borderColor = `${localColor}40`) {
+  return `
+    <div class="menu-list">
+      ${items.map(({ icon, val, blank }) => `
+        <div class="menu-item">
+          <div class="icon-avatar" style="background-color: #ffffff; border: 1px solid ${borderColor}; color: ${localColor};">
+            ${icon}
+          </div>
+          <span class="item-name ${blank ? 'is-blank' : ''}">${blank ? '&nbsp;' : val}</span>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
 function renderCard(event, dateStr) {
   const localColor = getLocalColor(event.local_name);
   const dish = event.dish || (event.menu_items && event.menu_items[0]) || {};
@@ -225,10 +240,12 @@ function renderCard(event, dateStr) {
   const isProteinBlank = isPendingOrEmpty(dish.proteina);
   const proteinText = isProteinBlank ? '' : dish.proteina.toUpperCase().trim();
 
-  const isSalsaBlank = isPendingOrEmpty(dish.salsa);
-  const isCarbBlank = isPendingOrEmpty(dish.carbohidrato);
-  const isGuarnBlank = isPendingOrEmpty(dish.guarnicion);
-  const isEnsaladaBlank = isPendingOrEmpty(dish.ensalada);
+  const menuRows = [
+    { icon: ICONS.salsa, val: dish.salsa, blank: isPendingOrEmpty(dish.salsa) },
+    { icon: ICONS.carbohidrato, val: dish.carbohidrato, blank: isPendingOrEmpty(dish.carbohidrato) },
+    { icon: ICONS.guarnicion, val: dish.guarnicion, blank: isPendingOrEmpty(dish.guarnicion) },
+    { icon: ICONS.ensalada, val: dish.ensalada, blank: isPendingOrEmpty(dish.ensalada) },
+  ];
 
   return `
     <div class="card" style="--local-color: ${localColor};">
@@ -263,21 +280,7 @@ function renderCard(event, dateStr) {
         </div>
 
         <!-- 4. Menú de 4 platos con íconos ilustrados (En blanco limpio si está por confirmar) -->
-        <div class="menu-list">
-          ${[
-            { icon: ICONS.salsa, val: dish.salsa, blank: isSalsaBlank },
-            { icon: ICONS.carbohidrato, val: dish.carbohidrato, blank: isCarbBlank },
-            { icon: ICONS.guarnicion, val: dish.guarnicion, blank: isGuarnBlank },
-            { icon: ICONS.ensalada, val: dish.ensalada, blank: isEnsaladaBlank },
-          ].map(({ icon, val, blank }) => `
-            <div class="menu-item">
-              <div class="icon-avatar" style="background-color: #ffffff; border: 1px solid ${localColor}40; color: ${localColor};">
-                ${icon}
-              </div>
-              <span class="item-name ${blank ? 'is-blank' : ''}">${blank ? '&nbsp;' : val}</span>
-            </div>
-          `).join('')}
-        </div>
+        ${renderMenuList(menuRows, localColor)}
 
         <!-- 4.5 Observaciones / Notas de Cocina (tal cual se escribieron en la creación) -->
         ${event.description && event.description.trim() ? `
@@ -300,8 +303,59 @@ function renderCard(event, dateStr) {
   `;
 }
 
-function renderEmptySlot() {
-  return `<div class="empty-slot"></div>`;
+function renderEmptySlot(dateStr) {
+  const shortDate = formatShortDate(dateStr);
+  const templateColor = '#64748b';
+  const blankRows = [
+    { icon: ICONS.salsa, val: '', blank: true },
+    { icon: ICONS.carbohidrato, val: '', blank: true },
+    { icon: ICONS.guarnicion, val: '', blank: true },
+    { icon: ICONS.ensalada, val: '', blank: true },
+  ];
+
+  return `
+    <div class="card empty-template" style="--local-color: #94a3b8;">
+      <div class="card-inner">
+        <!-- 1. Cabecera: Local en blanco + Fecha del día + Hora en blanco -->
+        <div class="card-header">
+          <span class="write-box write-box-local" title="Escribir local"></span>
+          <div class="card-header-right">
+            <span class="badge-date-pill">${shortDate}</span>
+            ${renderTimeBadge(null, true)}
+          </div>
+        </div>
+
+        <!-- 2. Línea en blanco para evento / cliente -->
+        <div class="write-line-title" title="Escribir evento o cliente">&nbsp;</div>
+
+        <!-- 3. Recuadro proteína en blanco -->
+        <div class="protein-box is-blank template-protein">
+          <span class="protein-text">&nbsp;</span>
+        </div>
+
+        <!-- 4. Solo los 4 íconos y espacio en blanco para rellenar -->
+        ${renderMenuList(blankRows, templateColor, '#94a3b8')}
+
+        <!-- 4.5 Espacio de notas -->
+        <div class="card-desc is-template">
+          <span class="desc-tag">📝</span>
+          <span class="desc-text">&nbsp;</span>
+        </div>
+
+        <!-- 5. Pie: Servilleta + N.º DE PLATOS para rellenar -->
+        <div class="card-footer">
+          <div class="servilleta-box">
+            <span class="serv-label">Servilleta:</span>
+            <span class="write-box write-box-servilleta" title="Escribir color de servilleta"></span>
+          </div>
+          <div class="plates-box">
+            <span class="plates-title">N.º DE PLATOS</span>
+            <span class="write-box write-box-plates" title="Escribir cantidad de platos"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 const START_DATE = '2026-11-30';
@@ -376,7 +430,7 @@ async function buildAll() {
 
     const emptyCount = Math.max(0, 6 - dayEvents.length);
     for (let i = 0; i < emptyCount; i++) {
-      cardsHtml += renderEmptySlot();
+      cardsHtml += renderEmptySlot(dateStr);
     }
 
     pagesHtml += `
@@ -804,6 +858,40 @@ async function buildAll() {
       margin-left: 2px;
     }
 
+    .write-box-local {
+      width: 112px;
+      height: 24px;
+      border-radius: 9999px;
+      border-color: #94a3b8;
+    }
+
+    .write-box-plates {
+      width: 96px;
+      height: 22px;
+      border-color: #94a3b8;
+    }
+
+    .write-line-title {
+      height: 17px;
+      border-bottom: 1px dashed #cbd5e1;
+      margin: 1px 0 4px 1px;
+      line-height: 1.25;
+    }
+
+    .empty-template {
+      border: 1.5px dashed #cbd5e1;
+    }
+
+    .template-protein {
+      border-color: #94a3b8;
+    }
+
+    .card-desc.is-template {
+      background: #ffffff;
+      border: 1px dashed #94a3b8;
+      min-height: 24px;
+    }
+
     /* 2. Título del evento */
     .event-title {
       font-size: 13px; /* bajado 1px (de 14px a 13px) */
@@ -1134,6 +1222,7 @@ async function buildAll() {
   console.log('4. Generando capturas PNG de vista previa de las hojas...');
   const previewTargets = [
     { selector: '#page-2026-11-30 .a4-page', plantillas: 'Fichas_Cocina_30_Noviembre_Hoy.png', publicFile: 'fichas-cocina-30nov.png' },
+    { selector: '#page-2026-12-01 .a4-page', plantillas: 'Fichas_Cocina_01_Diciembre_Plantilla.png', publicFile: 'fichas-cocina-01dic.png' },
     { selector: '#page-2026-12-08 .a4-page', plantillas: 'Fichas_Cocina_08_Diciembre_Desc.png', publicFile: 'fichas-cocina-08dic.png' },
     { selector: '#page-2026-12-17 .a4-page', plantillas: 'Fichas_Cocina_17_Diciembre_6Eventos.png', publicFile: 'fichas-cocina-17dic.png' },
     { selector: '#page-2026-12-23 .a4-page', plantillas: 'Fichas_Cocina_23_Diciembre_6Eventos.png', publicFile: 'fichas-cocina-23dic.png' },
