@@ -316,9 +316,12 @@ function renderEmptySlot(dateStr) {
   return `
     <div class="card empty-template" style="--local-color: #94a3b8;">
       <div class="card-inner">
-        <!-- 1. Cabecera: Local en blanco + Fecha del día + Hora en blanco -->
+        <!-- 1. Cabecera: Label LOCAL + caja ovalada + Fecha del día + Hora en blanco -->
         <div class="card-header">
-          <span class="write-box write-box-local" title="Escribir local"></span>
+          <div class="template-field-local">
+            <span class="template-mini-label">LOCAL</span>
+            <span class="write-box write-box-local" title="Escribir local"></span>
+          </div>
           <div class="card-header-right">
             <span class="badge-date-pill">${shortDate}</span>
             ${renderTimeBadge(null, true)}
@@ -328,9 +331,12 @@ function renderEmptySlot(dateStr) {
         <!-- 2. Línea en blanco para evento / cliente -->
         <div class="write-line-title" title="Escribir evento o cliente">&nbsp;</div>
 
-        <!-- 3. Recuadro proteína en blanco -->
-        <div class="protein-box is-blank template-protein">
-          <span class="protein-text">&nbsp;</span>
+        <!-- 3. Etiqueta PROTEÍNA + Recuadro proteína en blanco -->
+        <div class="template-protein-group">
+          <span class="template-mini-label">PROTEÍNA</span>
+          <div class="protein-box is-blank template-protein">
+            <span class="protein-text">&nbsp;</span>
+          </div>
         </div>
 
         <!-- 4. Solo los 4 íconos y espacio en blanco para rellenar -->
@@ -858,11 +864,36 @@ async function buildAll() {
       margin-left: 2px;
     }
 
-    .write-box-local {
+    .template-field-local {
       flex: 1;
       min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+
+    .template-protein-group {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 2px;
+    }
+
+    .template-mini-label {
+      font-size: 9px;
+      font-weight: 800;
+      color: #64748b;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      line-height: 1;
+      padding-left: 3px;
+    }
+
+    .write-box-local {
+      width: 100%;
       max-width: 178px;
-      height: 24px;
+      height: 23px;
       border-radius: 9999px;
       border-color: #94a3b8;
     }
@@ -874,9 +905,9 @@ async function buildAll() {
     }
 
     .write-line-title {
-      height: 14px;
+      height: 13px;
       border-bottom: 1px dashed #cbd5e1;
-      margin: 0 0 4px 1px;
+      margin: 1px 0 3px 1px;
       line-height: 1.1;
     }
 
@@ -889,8 +920,14 @@ async function buildAll() {
     }
 
     .empty-template .card-header {
+      align-items: flex-end;
       gap: 10px;
       margin-bottom: 2px;
+    }
+
+    .empty-template .protein-box {
+      min-height: 30px;
+      margin-bottom: 4px;
     }
 
     .empty-template .card-footer {
