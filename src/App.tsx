@@ -10,6 +10,7 @@ import {
   isLocalInactivityExpired,
   parseSignedTokenPayload,
   PIN_TOKEN_REFRESH_INTERVAL_MS,
+  queuePendingPinAudit,
   saveSignedPinSession,
   touchLocalActivity,
   verifyStoredPinSession,
@@ -23,9 +24,22 @@ const AdminLogin = lazy(() => import('./components/AdminLogin').then(m => ({ def
 const ModernEventCardLab = lazy(() => import('./components/modern-cards/ModernEventCardLab').then(m => ({ default: m.ModernEventCardLab })));
 const FichasCocinaPublicView = lazy(() => import('./components/FichasCocinaPublicView').then(m => ({ default: m.FichasCocinaPublicView })));
 
+const PIN_AUDIT_SESSION_KEY = 'calendario_pin_audit_logged';
+const PIN_RESUME_AUDIT_THRESHOLD_MS = 15 * 60 * 1000; // 15 min fuera => auditar nuevo ingreso al retomar PWA/pestaña
+
+function isAuditSessionDue(storageKey: string, thresholdMs: number, now = Date.now()): boolean {
+  try {
+    const raw = sessionStorage.getItem(storageKey);
+    if (!raw) return true;
+    const lastTs = Number(raw);
+    if (!Number.isFinite(lastTs)) return true;
+    return now - lastTs >= thresholdMs;
+  } catch {
+    return true;
+  }
+}
+
 export default function App() {
-  const PIN_AUDIT_SESSION_KEY = 'calendario_pin_audit_logged';
-  const PIN_RESUME_AUDIT_THRESHOLD_MS = 15 * 60 * 1000; // 15 min fuera => auditar nuevo ingreso al retomar PWA/pestaña
 
   const [session, setSession] = useState<UserSession | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,20 +64,17 @@ export default function App() {
       // SEGURIDAD: 'admin' NUNCA se restaura desde localStorage. Requiere Google OAuth / Supabase Auth.
       const existingToken = getStoredSignedToken();
       if (existingToken) {
-        let shouldAuditOpen = true;
-        try {
-          shouldAuditOpen = !sessionStorage.getItem(PIN_AUDIT_SESSION_KEY);
-        } catch {}
+        const shouldAuditOpen = isAuditSessionDue(PIN_AUDIT_SESSION_KEY, PIN_RESUME_AUDIT_THRESHOLD_MS);
 
         const result = await verifyStoredPinSession({ auditOpen: shouldAuditOpen });
         if (!isMounted) return;
 
         if (result.valid && result.session) {
-          try {
-            if (!result.offlineFallback) {
+          if (shouldAuditOpen || !result.offlineFallback) {
+            try {
               sessionStorage.setItem(PIN_AUDIT_SESSION_KEY, String(Date.now()));
-            }
-          } catch {}
+            } catch {}
+          }
           lastTokenRefreshRef.current = Date.now();
           lastActivityTouchRef.current = Date.now();
           offlineFallbackPendingVerifyRef.current = Boolean(result.offlineFallback);
@@ -232,6 +243,15 @@ export default function App() {
         } else if (res.reason === 'invalid_signature' || res.reason === 'missing' || res.reason === 'network_blocked') {
           expirePinSession('Sesión inválida o manipulada. Ingresa tu PIN nuevamente.');
         }
+      } else if (!navigator.onLine && auditOpen) {
+        const clientKey = payload.id || payload.name;
+        if (clientKey) {
+          queuePendingPinAudit(clientKey, now);
+        }
+        try {
+          sessionStorage.setItem(PIN_AUDIT_SESSION_KEY, String(now));
+        } catch {}
+        offlineFallbackPendingVerifyRef.current = true;
       }
     };
 
@@ -266,8 +286,10 @@ export default function App() {
       ) {
         verifyActiveSession(
           inactiveLongEnough || offlineFallbackPendingVerifyRef.current,
-          inactiveLongEnough || offlineFallbackPendingVerifyRef.current
+          inactiveLongEnough
         );
+      } else if (!navigator.onLine && inactiveLongEnough) {
+        verifyActiveSession(false, true);
       }
     };
 
@@ -277,8 +299,9 @@ export default function App() {
       }
     };
 
-    const handleVisibilityOrOnline = () => {
-      if (document.visibilityState === 'visible' || navigator.onLine) {
+    const handleVisibilityOrOnline = (evt?: Event) => {
+      const isOnlineEvent = evt?.type === 'online';
+      if (document.visibilityState === 'visible' || isOnlineEvent) {
         const now = Date.now();
         const awayLongEnough =
           now - Math.max(lastActivityTouchRef.current, lastTokenRefreshRef.current) >= PIN_RESUME_AUDIT_THRESHOLD_MS;
@@ -286,9 +309,11 @@ export default function App() {
           offlineFallbackPendingVerifyRef.current ||
           awayLongEnough ||
           now - lastTokenRefreshRef.current >= 5 * 60 * 1000;
-        const shouldAuditOpen =
-          navigator.onLine && (awayLongEnough || offlineFallbackPendingVerifyRef.current);
-        verifyActiveSession(navigator.onLine && staleOrPending, shouldAuditOpen);
+        if (navigator.onLine) {
+          verifyActiveSession(staleOrPending, awayLongEnough);
+        } else if (awayLongEnough) {
+          verifyActiveSession(false, true);
+        }
       }
     };
 

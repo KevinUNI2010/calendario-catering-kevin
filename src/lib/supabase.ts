@@ -439,16 +439,61 @@ export function subscribeSupabaseEvents(
 }
 
 
+const ACCESS_CACHE_KEYS = {
+  CLIENTS: 'calendario_access_clients_cache_v1',
+  ADMINS: 'calendario_access_admins_cache_v1',
+  AUDIT_LOGS: 'calendario_audit_logs_cache_v1',
+  LATEST_LOGINS: 'calendario_latest_logins_cache_v1',
+  UPDATED_AT: 'calendario_audit_cache_updated_at_v1',
+} as const;
+
+function isDeviceOffline(): boolean {
+  return typeof navigator !== 'undefined' && !navigator.onLine;
+}
+
+function readAccessCache<T>(key: string, fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeAccessCache<T>(key: string, value: T, trackAuditTimestamp = false): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+    if (trackAuditTimestamp) {
+      window.localStorage.setItem(ACCESS_CACHE_KEYS.UPDATED_AT, new Date().toISOString());
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getAccessAuditCacheUpdatedAt(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(ACCESS_CACHE_KEYS.UPDATED_AT);
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchSupabaseClients() {
   const sb = getSupabase();
-  if (!sb) return [];
+  if (!sb || isDeviceOffline()) return readAccessCache<any[]>(ACCESS_CACHE_KEYS.CLIENTS, []);
   try {
     const { data, error } = await sb.from('clients').select('*').order('created_at', { ascending: false });
     if (error) throw error;
-    return data || [];
+    const rows = data || [];
+    writeAccessCache(ACCESS_CACHE_KEYS.CLIENTS, rows);
+    return rows;
   } catch (err) {
     console.warn('Supabase fetch clients failed:', err);
-    return [];
+    return readAccessCache<any[]>(ACCESS_CACHE_KEYS.CLIENTS, []);
   }
 }
 
@@ -486,14 +531,16 @@ export async function deleteSupabaseClient(id: string) {
 
 export async function fetchSupabaseAdmins() {
   const sb = getSupabase();
-  if (!sb) return [];
+  if (!sb || isDeviceOffline()) return readAccessCache<any[]>(ACCESS_CACHE_KEYS.ADMINS, []);
   try {
     const { data, error } = await sb.from('admin_emails').select('*').order('created_at', { ascending: false });
     if (error) throw error;
-    return data || [];
+    const rows = data || [];
+    writeAccessCache(ACCESS_CACHE_KEYS.ADMINS, rows);
+    return rows;
   } catch (err) {
     console.warn('Supabase fetch admins failed:', err);
-    return [];
+    return readAccessCache<any[]>(ACCESS_CACHE_KEYS.ADMINS, []);
   }
 }
 
@@ -574,7 +621,9 @@ export function logLoginAttempt(params: LogLoginParams): void {
  */
 export async function fetchLoginAuditLogs(limit = 200): Promise<LoginAuditLog[]> {
   const sb = getSupabase();
-  if (!sb) return [];
+  if (!sb || isDeviceOffline()) {
+    return readAccessCache<LoginAuditLog[]>(ACCESS_CACHE_KEYS.AUDIT_LOGS, []).slice(0, limit);
+  }
   try {
     const [staffRes, adminRes] = await Promise.all([
       sb
@@ -602,12 +651,14 @@ export async function fetchLoginAuditLogs(limit = 200): Promise<LoginAuditLog[]>
       }
     }
 
-    return Array.from(mergedMap.values()).sort(
+    const sorted = Array.from(mergedMap.values()).sort(
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
+    writeAccessCache(ACCESS_CACHE_KEYS.AUDIT_LOGS, sorted, true);
+    return sorted;
   } catch (err) {
     console.warn('fetchLoginAuditLogs failed:', err);
-    return [];
+    return readAccessCache<LoginAuditLog[]>(ACCESS_CACHE_KEYS.AUDIT_LOGS, []).slice(0, limit);
   }
 }
 
@@ -619,7 +670,9 @@ export async function fetchLoginAuditLogs(limit = 200): Promise<LoginAuditLog[]>
  */
 export async function fetchLatestClientLogins(): Promise<Record<string, LoginAuditLog>> {
   const sb = getSupabase();
-  if (!sb) return {};
+  if (!sb || isDeviceOffline()) {
+    return readAccessCache<Record<string, LoginAuditLog>>(ACCESS_CACHE_KEYS.LATEST_LOGINS, {});
+  }
   try {
     const [staffRes, adminRes] = await Promise.all([
       sb
@@ -651,9 +704,10 @@ export async function fetchLatestClientLogins(): Promise<Record<string, LoginAud
         map[log.client_name] = log as LoginAuditLog;
       }
     }
+    writeAccessCache(ACCESS_CACHE_KEYS.LATEST_LOGINS, map, true);
     return map;
   } catch (err) {
     console.warn('fetchLatestClientLogins failed:', err);
-    return {};
+    return readAccessCache<Record<string, LoginAuditLog>>(ACCESS_CACHE_KEYS.LATEST_LOGINS, {});
   }
 }

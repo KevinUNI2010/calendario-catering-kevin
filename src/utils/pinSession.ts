@@ -8,6 +8,15 @@ export const PIN_LOCKOUT_MS = 10 * 60 * 1000; // 10 minutos
 export const PIN_SESSION_KEY = 'calendario_session';
 export const PIN_ACTIVITY_KEY = 'calendario_pin_last_activity';
 export const PIN_GUARD_KEY = 'calendario_pin_guard';
+export const PIN_PENDING_AUDITS_KEY = 'calendario_pending_pin_audits_v1';
+
+const MAX_PENDING_PIN_AUDITS = 30;
+const PENDING_AUDIT_DEDUP_MS = 2 * 60 * 1000;
+
+export interface PendingPinAudit {
+  clientId: string;
+  enteredAt: number;
+}
 
 const ALLOWED_PIN_ROLES = new Set(['viewer', 'dueño', 'cocinero', 'mozo']);
 
@@ -139,6 +148,74 @@ export interface VerifySessionResult {
   reason?: 'missing' | 'invalid_signature' | 'inactivity_expired' | 'network_blocked';
 }
 
+export function readPendingPinAudits(clientId?: string, now = Date.now()): PendingPinAudit[] {
+  try {
+    const raw = localStorage.getItem(PIN_PENDING_AUDITS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const minAllowedTs = now - PIN_INACTIVITY_MS;
+    return parsed
+      .filter(
+        (item): item is PendingPinAudit =>
+          Boolean(item) &&
+          typeof item.clientId === 'string' &&
+          item.clientId.length > 0 &&
+          typeof item.enteredAt === 'number' &&
+          Number.isFinite(item.enteredAt) &&
+          item.enteredAt >= minAllowedTs &&
+          item.enteredAt <= now + 60_000 &&
+          (!clientId || item.clientId === clientId)
+      )
+      .sort((a, b) => a.enteredAt - b.enteredAt)
+      .slice(-MAX_PENDING_PIN_AUDITS);
+  } catch {
+    return [];
+  }
+}
+
+function writePendingPinAudits(entries: PendingPinAudit[]): void {
+  try {
+    if (entries.length === 0) {
+      localStorage.removeItem(PIN_PENDING_AUDITS_KEY);
+    } else {
+      localStorage.setItem(
+        PIN_PENDING_AUDITS_KEY,
+        JSON.stringify(entries.slice(-MAX_PENDING_PIN_AUDITS))
+      );
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function queuePendingPinAudit(clientId: string, enteredAt = Date.now()): PendingPinAudit[] {
+  if (!clientId) return [];
+  const referenceNow = Math.max(Date.now(), enteredAt);
+  const existing = readPendingPinAudits(undefined, referenceNow);
+  const hasRecentSameClient = existing.some(
+    (item) =>
+      item.clientId === clientId &&
+      Math.abs(enteredAt - item.enteredAt) < PENDING_AUDIT_DEDUP_MS
+  );
+  if (hasRecentSameClient) return existing;
+
+  const updated = [...existing, { clientId, enteredAt }]
+    .sort((a, b) => a.enteredAt - b.enteredAt)
+    .slice(-MAX_PENDING_PIN_AUDITS);
+  writePendingPinAudits(updated);
+  return updated;
+}
+
+export function removeSyncedPendingPinAudits(clientId: string, syncedTimestamps: number[]): void {
+  if (!clientId || syncedTimestamps.length === 0) return;
+  const syncedSet = new Set(syncedTimestamps);
+  const remaining = readPendingPinAudits().filter(
+    (item) => !(item.clientId === clientId && syncedSet.has(item.enteredAt))
+  );
+  writePendingPinAudits(remaining);
+}
+
 /**
  * Valida la sesión PIN contra el servidor (/api/pin-auth) verificando firma HMAC y ventana de 30 días.
  * Si el dispositivo está realmente sin internet, permite continuidad offline si el token estructural no expiró.
@@ -161,6 +238,26 @@ export async function verifyStoredPinSession(options?: { auditOpen?: boolean }):
     return { valid: false, reason: 'inactivity_expired' };
   }
 
+  const clientKey = localPayload.id || localPayload.name;
+  const buildOfflineFallback = (): VerifySessionResult => {
+    if (options?.auditOpen && clientKey) {
+      queuePendingPinAudit(clientKey, Date.now());
+    }
+    return {
+      valid: true,
+      token,
+      session: localPayload,
+      offlineFallback: true,
+    };
+  };
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return buildOfflineFallback();
+  }
+
+  const pendingAudits = clientKey ? readPendingPinAudits(clientKey) : [];
+  const offlineEntries = pendingAudits.map((entry) => entry.enteredAt);
+
   try {
     const res = await fetch('/api/pin-auth', {
       method: 'POST',
@@ -169,12 +266,20 @@ export async function verifyStoredPinSession(options?: { auditOpen?: boolean }):
         action: 'verify',
         token,
         auditOpen: Boolean(options?.auditOpen),
+        ...(offlineEntries.length > 0 ? { offlineEntries } : {}),
       }),
     });
 
     if (res.ok) {
       const data = await res.json();
       if (data?.valid && data?.token && data?.session) {
+        if (
+          clientKey &&
+          Array.isArray(data.syncedOfflineTimestamps) &&
+          data.syncedOfflineTimestamps.length > 0
+        ) {
+          removeSyncedPendingPinAudits(clientKey, data.syncedOfflineTimestamps);
+        }
         saveSignedPinSession(data.token);
         return {
           valid: true,
@@ -196,24 +301,18 @@ export async function verifyStoredPinSession(options?: { auditOpen?: boolean }):
       };
     }
 
-    // Si el servidor devolvió 5xx o similar estando en línea, fallar cerrado por seguridad
-    if (typeof navigator !== 'undefined' && navigator.onLine) {
-      return { valid: false, reason: 'network_blocked' };
+    // Si el dispositivo perdió la conexión durante el request, continuar con respaldo offline
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return buildOfflineFallback();
     }
+    return { valid: false, reason: 'network_blocked' };
   } catch {
     // Error de red: permitir caché offline únicamente si realmente no hay conexión
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      return {
-        valid: true,
-        token,
-        session: localPayload,
-        offlineFallback: true,
-      };
+      return buildOfflineFallback();
     }
     return { valid: false, reason: 'network_blocked' };
   }
-
-  return { valid: false, reason: 'network_blocked' };
 }
 
 // ==========================================

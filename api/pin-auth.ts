@@ -199,51 +199,71 @@ async function recordPinAuditLog(
     status: 'success' | 'failed';
     failure_reason?: string | null;
     deduplicateWindowMs?: number;
+    created_at_iso?: string;
+    device_suffix?: string;
   }
-): Promise<void> {
+): Promise<boolean> {
   const sb = getServerSupabaseClient();
-  if (!sb) return;
+  if (!sb) return false;
 
-  const task = (async () => {
+  const task = (async (): Promise<boolean> => {
     try {
+      const targetMs = params.created_at_iso
+        ? new Date(params.created_at_iso).getTime()
+        : Date.now();
+      const safeTargetMs = Number.isFinite(targetMs) ? targetMs : Date.now();
+
       if (params.deduplicateWindowMs && params.client_id && params.status === 'success') {
-        const cutoffIso = new Date(Date.now() - params.deduplicateWindowMs).toISOString();
+        const minIso = new Date(safeTargetMs - params.deduplicateWindowMs).toISOString();
+        const maxIso = new Date(safeTargetMs + params.deduplicateWindowMs).toISOString();
         const { data: recentLog } = await sb
           .from('login_audit_logs')
           .select('id')
           .eq('client_id', params.client_id)
           .eq('status', 'success')
-          .gte('created_at', cutoffIso)
+          .gte('created_at', minIso)
+          .lte('created_at', maxIso)
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle();
 
         if (recentLog) {
-          return;
+          return true;
         }
       }
 
       const ua = String(req.headers['user-agent'] || '');
       const ip = getClientIp(req);
-      await sb.from('login_audit_logs').insert({
+      const insertPayload: Record<string, any> = {
         client_id: params.client_id || null,
         client_name: params.client_name,
         role: params.role || 'viewer',
         method: 'pin',
         status: params.status,
         failure_reason: params.failure_reason || null,
-        device: detectDeviceFromUserAgent(ua),
+        device: `${detectDeviceFromUserAgent(ua)}${params.device_suffix || ''}`,
         user_agent: ua,
         ip_address: ip && ip !== 'unknown' ? ip : null,
-      });
+      };
+      if (params.created_at_iso) {
+        insertPayload.created_at = params.created_at_iso;
+      }
+
+      const { error: insertError } = await sb.from('login_audit_logs').insert(insertPayload);
+      if (insertError) {
+        console.warn('Error insertando auditoría PIN en servidor:', insertError.message);
+        return false;
+      }
+      return true;
     } catch (err) {
       console.warn('Advertencia al auditar PIN en servidor:', err);
+      return false;
     }
   })();
 
-  await Promise.race([
+  return Promise.race([
     task,
-    new Promise<void>((resolve) => setTimeout(resolve, 1800)),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 4500)),
   ]);
 }
 
@@ -365,6 +385,41 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       };
       const refreshedToken = signPinSessionToken(refreshedPayload);
 
+      // Sincronizar primero ingresos previos que ocurrieron en modo offline
+      const rawOfflineEntries: unknown[] = Array.isArray(body?.offlineEntries) ? body.offlineEntries : [];
+      const minOfflineTs = now - PIN_INACTIVITY_MS;
+      const validOfflineTimestamps = Array.from(
+        new Set(
+          rawOfflineEntries
+            .map((v) => Number(v))
+            .filter(
+              (ts) =>
+                Number.isFinite(ts) &&
+                ts <= now + 60_000 &&
+                ts >= minOfflineTs
+            )
+        )
+      )
+        .sort((a, b) => a - b)
+        .slice(-30);
+
+      const syncedOfflineTimestamps: number[] = [];
+      for (const offlineTs of validOfflineTimestamps) {
+        const clampedIso = new Date(Math.min(offlineTs, now)).toISOString();
+        const synced = await recordPinAuditLog(req, {
+          client_id: refreshedPayload.id || null,
+          client_name: refreshedPayload.name,
+          role: refreshedPayload.role,
+          status: 'success',
+          created_at_iso: clampedIso,
+          device_suffix: ' (Sin conexión)',
+          deduplicateWindowMs: 2 * 60 * 1000,
+        });
+        if (synced) {
+          syncedOfflineTimestamps.push(offlineTs);
+        }
+      }
+
       // Registrar ingreso/reapertura de sesión persistente en auditoría (deduplicado para no saturar refrescos en segundo plano)
       const auditOpen = Boolean(body?.auditOpen);
       const deduplicateWindowMs = auditOpen ? 2 * 60 * 1000 : 15 * 60 * 1000;
@@ -380,6 +435,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ok: true,
         valid: true,
         token: refreshedToken,
+        ...(syncedOfflineTimestamps.length > 0 ? { syncedOfflineTimestamps } : {}),
         session: {
           id: refreshedPayload.id,
           name: refreshedPayload.name,

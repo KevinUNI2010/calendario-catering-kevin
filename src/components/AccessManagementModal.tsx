@@ -8,10 +8,12 @@ import {
 import { 
   fetchSupabaseClients, upsertSupabaseClient, deleteSupabaseClient, 
   fetchSupabaseAdmins, upsertSupabaseAdmin, deleteSupabaseAdmin,
-  fetchLoginAuditLogs, fetchLatestClientLogins
+  fetchLoginAuditLogs, fetchLatestClientLogins,
+  getAccessAuditCacheUpdatedAt
 } from '../lib/supabase';
 import { Local, UserRole, LoginAuditLog } from '../types';
 import { notify } from '../utils/toastHelper';
+import { useOnlineStatus } from '../utils/offlineStorage';
 
 interface AccessManagementModalProps {
   onClose: () => void;
@@ -47,6 +49,9 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
   const [admins, setAdmins] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
+  const isOnline = useOnlineStatus();
+  const [cacheUpdatedAt, setCacheUpdatedAt] = useState<string | null>(() => getAccessAuditCacheUpdatedAt());
+
   // Auditoría State
   const [auditLogs, setAuditLogs] = useState<LoginAuditLog[]>([]);
   const [latestLoginsMap, setLatestLoginsMap] = useState<Record<string, LoginAuditLog>>({});
@@ -67,7 +72,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [isOnline]);
 
   const loadData = async () => {
     setIsLoading(true);
@@ -81,6 +86,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
     setAdmins(adminsData);
     setLatestLoginsMap(latestMap);
     setAuditLogs(auditData);
+    setCacheUpdatedAt(getAccessAuditCacheUpdatedAt());
     setIsLoading(false);
   };
 
@@ -92,6 +98,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
     ]);
     setLatestLoginsMap(latestMap);
     setAuditLogs(auditData);
+    setCacheUpdatedAt(getAccessAuditCacheUpdatedAt());
     setIsAuditLoading(false);
   };
 
@@ -247,6 +254,15 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-gray-50 dark:bg-gray-900/20">
+          {!isOnline && (
+            <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
+              <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+              <span>
+                Modo sin conexión — Mostrando el último historial guardado
+                {cacheUpdatedAt ? ` (${formatAuditTime(cacheUpdatedAt)})` : ''}.
+              </span>
+            </div>
+          )}
           {isLoading ? (
             <div className="flex justify-center py-12">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
@@ -495,7 +511,9 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
                 <div className="bg-white dark:bg-gray-800 p-3 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs flex items-center justify-between">
                   <div>
                     <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider block">Actualizar</span>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">Tiempo real</span>
+                    <span className="text-xs text-gray-500 dark:text-gray-400">
+                      {isOnline ? 'Tiempo real' : 'Caché local'}
+                    </span>
                   </div>
                   <button
                     onClick={loadAuditData}
@@ -657,6 +675,11 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
                                 <span className="text-[10.5px] font-medium text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded">
                                   {log.method === 'google' ? 'Google OAuth' : 'PIN'}
                                 </span>
+                                {log.device?.includes('(Sin conexión)') && (
+                                  <span className="text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 px-1.5 py-0.5 rounded">
+                                    Entró offline
+                                  </span>
+                                )}
                               </div>
 
                               {/* Mensaje de error si falló */}
