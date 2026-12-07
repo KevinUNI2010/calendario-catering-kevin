@@ -53,6 +53,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
   const [isAuditLoading, setIsAuditLoading] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditFilterStatus, setAuditFilterStatus] = useState<'all' | 'success' | 'failed'>('all');
+  const [auditFilterRole, setAuditFilterRole] = useState<'all' | 'staff' | 'cocinero' | 'mozo' | 'dueño' | 'admin'>('all');
 
   const [newClientName, setNewClientName] = useState('');
   const [newClientPin, setNewClientPin] = useState('');
@@ -74,7 +75,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
       fetchSupabaseClients(),
       fetchSupabaseAdmins(),
       fetchLatestClientLogins(),
-      fetchLoginAuditLogs(100)
+      fetchLoginAuditLogs(200)
     ]);
     setClients(clientsData);
     setAdmins(adminsData);
@@ -87,7 +88,7 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
     setIsAuditLoading(true);
     const [latestMap, auditData] = await Promise.all([
       fetchLatestClientLogins(),
-      fetchLoginAuditLogs(150)
+      fetchLoginAuditLogs(200)
     ]);
     setLatestLoginsMap(latestMap);
     setAuditLogs(auditData);
@@ -469,8 +470,15 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
               {/* Resumen de Métricas */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-white dark:bg-gray-800 p-3 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs">
-                  <span className="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider block">Total Inicios</span>
-                  <span className="text-xl font-extrabold text-gray-900 dark:text-white">{auditLogs.length}</span>
+                  <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider block">Personal Hoy</span>
+                  <span className="text-xl font-extrabold text-blue-600 dark:text-blue-400">
+                    {auditLogs.filter(l => {
+                      if (l.status !== 'success' || l.role === 'admin' || l.role === 'invitado') return false;
+                      const d = new Date(l.created_at);
+                      const now = new Date();
+                      return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+                    }).length}
+                  </span>
                 </div>
                 <div className="bg-white dark:bg-gray-800 p-3 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs">
                   <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">Exitosos</span>
@@ -501,49 +509,74 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
               </div>
 
               {/* Barra de Filtros y Búsqueda */}
-              <div className="bg-white dark:bg-gray-800 p-3 rounded-xl border border-gray-200 dark:border-gray-700 flex flex-col sm:flex-row gap-2 justify-between items-stretch sm:items-center shadow-xs">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    placeholder="Buscar por nombre, PIN, IP o dispositivo..."
-                    value={auditSearch}
-                    onChange={(e) => setAuditSearch(e.target.value)}
-                    className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 text-xs sm:text-sm text-gray-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-                  />
+              <div className="bg-white dark:bg-gray-800 p-3 rounded-xl border border-gray-200 dark:border-gray-700 flex flex-col gap-2.5 shadow-xs">
+                <div className="flex flex-col sm:flex-row gap-2 justify-between items-stretch sm:items-center">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder="Buscar por nombre, rol, IP o dispositivo..."
+                      value={auditSearch}
+                      onChange={(e) => setAuditSearch(e.target.value)}
+                      className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 text-xs sm:text-sm text-gray-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div className="flex gap-1">
+                    <button
+                      onClick={() => setAuditFilterStatus('all')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                        auditFilterStatus === 'all'
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200'
+                      }`}
+                    >
+                      Todos
+                    </button>
+                    <button
+                      onClick={() => setAuditFilterStatus('success')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                        auditFilterStatus === 'success'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200'
+                      }`}
+                    >
+                      Exitosos
+                    </button>
+                    <button
+                      onClick={() => setAuditFilterStatus('failed')}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                        auditFilterStatus === 'failed'
+                          ? 'bg-red-600 text-white shadow-xs'
+                          : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200'
+                      }`}
+                    >
+                      Fallidos
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex gap-1">
-                  <button
-                    onClick={() => setAuditFilterStatus('all')}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                      auditFilterStatus === 'all'
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200'
-                    }`}
-                  >
-                    Todos
-                  </button>
-                  <button
-                    onClick={() => setAuditFilterStatus('success')}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                      auditFilterStatus === 'success'
-                        ? 'bg-emerald-600 text-white shadow-xs'
-                        : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200'
-                    }`}
-                  >
-                    Exitosos
-                  </button>
-                  <button
-                    onClick={() => setAuditFilterStatus('failed')}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
-                      auditFilterStatus === 'failed'
-                        ? 'bg-red-600 text-white shadow-xs'
-                        : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200'
-                    }`}
-                  >
-                    Fallidos
-                  </button>
+                <div className="flex flex-wrap gap-1.5 pt-1 border-t border-gray-100 dark:border-gray-700/70">
+                  {[
+                    { key: 'all', label: 'Todos los roles' },
+                    { key: 'staff', label: 'Personal (PIN)' },
+                    { key: 'cocinero', label: 'Cocineros' },
+                    { key: 'mozo', label: 'Mozos' },
+                    { key: 'dueño', label: 'Dueños' },
+                    { key: 'admin', label: 'Admins' },
+                  ].map((tab) => (
+                    <button
+                      key={tab.key}
+                      onClick={() => setAuditFilterRole(tab.key as typeof auditFilterRole)}
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition ${
+                        auditFilterRole === tab.key
+                          ? 'bg-gray-900 dark:bg-blue-600 text-white shadow-xs'
+                          : 'bg-gray-100 dark:bg-gray-700/80 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -553,6 +586,8 @@ export const AccessManagementModal: React.FC<AccessManagementModalProps> = ({ on
                   const filtered = auditLogs.filter(log => {
                     if (auditFilterStatus === 'success' && log.status !== 'success') return false;
                     if (auditFilterStatus === 'failed' && log.status !== 'failed') return false;
+                    if (auditFilterRole === 'staff' && (log.role === 'admin' || log.method !== 'pin')) return false;
+                    if (auditFilterRole !== 'all' && auditFilterRole !== 'staff' && log.role !== auditFilterRole) return false;
                     if (auditSearch.trim()) {
                       const q = auditSearch.toLowerCase();
                       const matchName = log.client_name?.toLowerCase().includes(q);

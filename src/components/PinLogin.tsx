@@ -89,16 +89,6 @@ export const PinLogin: React.FC<PinLoginProps> = ({ onLogin }) => {
         setFailedAttempts(0);
         setLockoutSeconds(0);
 
-        import('../lib/supabase').then(({ logLoginAttempt }) => {
-          logLoginAttempt({
-            client_id: data.session.id,
-            client_name: data.session.name,
-            role: data.session.role || 'dueño',
-            method: 'pin',
-            status: 'success',
-          });
-        }).catch(() => {});
-
         onLogin({
           id: data.session.id,
           role: data.session.role || 'dueño',
@@ -117,30 +107,9 @@ export const PinLogin: React.FC<PinLoginProps> = ({ onLogin }) => {
         applyServerLockout(secs);
         setLockoutSeconds(secs);
         setFailedAttempts(0);
-
-        import('../lib/supabase').then(({ logLoginAttempt }) => {
-          logLoginAttempt({
-            client_name: 'PIN Bloqueado (5 intentos)',
-            role: 'invitado',
-            method: 'pin',
-            status: 'failed',
-            failure_reason: 'Bloqueo temporal tras múltiples intentos fallidos',
-          });
-        }).catch(() => {});
       } else if (response.status >= 500) {
         setErrorMessage('Error temporal del servidor. Inténtalo nuevamente.');
       } else {
-        // Error de PIN (401 / 400): registrar intento sin guardar el código digitado en logs
-        import('../lib/supabase').then(({ logLoginAttempt }) => {
-          logLoginAttempt({
-            client_name: 'PIN No Reconocido',
-            role: 'invitado',
-            method: 'pin',
-            status: 'failed',
-            failure_reason: 'PIN incorrecto',
-          });
-        }).catch(() => {});
-
         const localFail = recordPinFailureLocally();
         if (localFail.lockedNow) {
           setLockoutSeconds(localFail.lockoutSeconds);

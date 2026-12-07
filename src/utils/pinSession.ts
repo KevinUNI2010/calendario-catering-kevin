@@ -143,7 +143,7 @@ export interface VerifySessionResult {
  * Valida la sesión PIN contra el servidor (/api/pin-auth) verificando firma HMAC y ventana de 30 días.
  * Si el dispositivo está realmente sin internet, permite continuidad offline si el token estructural no expiró.
  */
-export async function verifyStoredPinSession(): Promise<VerifySessionResult> {
+export async function verifyStoredPinSession(options?: { auditOpen?: boolean }): Promise<VerifySessionResult> {
   const token = getStoredSignedToken();
   if (!token) {
     clearPinSession();
@@ -165,7 +165,11 @@ export async function verifyStoredPinSession(): Promise<VerifySessionResult> {
     const res = await fetch('/api/pin-auth', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'verify', token }),
+      body: JSON.stringify({
+        action: 'verify',
+        token,
+        auditOpen: Boolean(options?.auditOpen),
+      }),
     });
 
     if (res.ok) {

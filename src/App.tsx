@@ -24,6 +24,9 @@ const ModernEventCardLab = lazy(() => import('./components/modern-cards/ModernEv
 const FichasCocinaPublicView = lazy(() => import('./components/FichasCocinaPublicView').then(m => ({ default: m.FichasCocinaPublicView })));
 
 export default function App() {
+  const PIN_AUDIT_SESSION_KEY = 'calendario_pin_audit_logged';
+  const PIN_RESUME_AUDIT_THRESHOLD_MS = 15 * 60 * 1000; // 15 min fuera => auditar nuevo ingreso al retomar PWA/pestaña
+
   const [session, setSession] = useState<UserSession | null>(null);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
@@ -47,10 +50,20 @@ export default function App() {
       // SEGURIDAD: 'admin' NUNCA se restaura desde localStorage. Requiere Google OAuth / Supabase Auth.
       const existingToken = getStoredSignedToken();
       if (existingToken) {
-        const result = await verifyStoredPinSession();
+        let shouldAuditOpen = true;
+        try {
+          shouldAuditOpen = !sessionStorage.getItem(PIN_AUDIT_SESSION_KEY);
+        } catch {}
+
+        const result = await verifyStoredPinSession({ auditOpen: shouldAuditOpen });
         if (!isMounted) return;
 
         if (result.valid && result.session) {
+          try {
+            if (!result.offlineFallback) {
+              sessionStorage.setItem(PIN_AUDIT_SESSION_KEY, String(Date.now()));
+            }
+          } catch {}
           lastTokenRefreshRef.current = Date.now();
           lastActivityTouchRef.current = Date.now();
           offlineFallbackPendingVerifyRef.current = Boolean(result.offlineFallback);
@@ -177,7 +190,7 @@ export default function App() {
   useEffect(() => {
     if (!session || session.role === 'admin') return;
 
-    const verifyActiveSession = async (forceServerCheck = false) => {
+    const verifyActiveSession = async (forceServerCheck = false, auditOpen = false) => {
       const token = getStoredSignedToken();
       const payload = token ? parseSignedTokenPayload(token) : null;
       if (!token || !payload) {
@@ -197,8 +210,13 @@ export default function App() {
         now - lastTokenRefreshRef.current >= PIN_TOKEN_REFRESH_INTERVAL_MS;
 
       if (navigator.onLine && needsRefresh) {
-        const res = await verifyStoredPinSession();
+        const res = await verifyStoredPinSession({ auditOpen });
         if (res.valid && res.session) {
+          try {
+            if (!res.offlineFallback) {
+              sessionStorage.setItem(PIN_AUDIT_SESSION_KEY, String(Date.now()));
+            }
+          } catch {}
           lastTokenRefreshRef.current = Date.now();
           offlineFallbackPendingVerifyRef.current = Boolean(res.offlineFallback);
           const sessionIdentityChanged =
@@ -233,11 +251,23 @@ export default function App() {
         return;
       }
 
+      const inactiveLongEnough =
+        lastActivityTouchRef.current > 0 &&
+        now - lastActivityTouchRef.current >= PIN_RESUME_AUDIT_THRESHOLD_MS;
+
       lastActivityTouchRef.current = now;
       touchLocalActivity(now);
 
-      if (navigator.onLine && (offlineFallbackPendingVerifyRef.current || now - lastTokenRefreshRef.current >= PIN_TOKEN_REFRESH_INTERVAL_MS)) {
-        verifyActiveSession();
+      if (
+        navigator.onLine &&
+        (offlineFallbackPendingVerifyRef.current ||
+          inactiveLongEnough ||
+          now - lastTokenRefreshRef.current >= PIN_TOKEN_REFRESH_INTERVAL_MS)
+      ) {
+        verifyActiveSession(
+          inactiveLongEnough || offlineFallbackPendingVerifyRef.current,
+          inactiveLongEnough || offlineFallbackPendingVerifyRef.current
+        );
       }
     };
 
@@ -250,10 +280,15 @@ export default function App() {
     const handleVisibilityOrOnline = () => {
       if (document.visibilityState === 'visible' || navigator.onLine) {
         const now = Date.now();
+        const awayLongEnough =
+          now - Math.max(lastActivityTouchRef.current, lastTokenRefreshRef.current) >= PIN_RESUME_AUDIT_THRESHOLD_MS;
         const staleOrPending =
           offlineFallbackPendingVerifyRef.current ||
+          awayLongEnough ||
           now - lastTokenRefreshRef.current >= 5 * 60 * 1000;
-        verifyActiveSession(navigator.onLine && staleOrPending);
+        const shouldAuditOpen =
+          navigator.onLine && (awayLongEnough || offlineFallbackPendingVerifyRef.current);
+        verifyActiveSession(navigator.onLine && staleOrPending, shouldAuditOpen);
       }
     };
 
@@ -284,6 +319,9 @@ export default function App() {
       return;
     }
     const now = Date.now();
+    try {
+      sessionStorage.setItem(PIN_AUDIT_SESSION_KEY, String(now));
+    } catch {}
     lastTokenRefreshRef.current = now;
     lastActivityTouchRef.current = now;
     offlineFallbackPendingVerifyRef.current = false;
@@ -297,6 +335,9 @@ export default function App() {
     if (session?.role === 'admin' && supabase) {
       await supabase.auth.signOut();
     }
+    try {
+      sessionStorage.removeItem(PIN_AUDIT_SESSION_KEY);
+    } catch {}
     offlineFallbackPendingVerifyRef.current = false;
     clearPinSession();
     setSession(null);

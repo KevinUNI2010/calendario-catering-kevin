@@ -569,19 +569,42 @@ export function logLoginAttempt(params: LogLoginParams): void {
 
 /**
  * Obtiene los registros de auditoría más recientes ordenados del más nuevo al más antiguo.
+ * Consulta por separado el historial de empleados/PIN y el de administradores para evitar
+ * que las aperturas frecuentes del administrador desplacen u oculten los ingresos del personal.
  */
-export async function fetchLoginAuditLogs(limit = 150): Promise<LoginAuditLog[]> {
+export async function fetchLoginAuditLogs(limit = 200): Promise<LoginAuditLog[]> {
   const sb = getSupabase();
   if (!sb) return [];
   try {
-    const { data, error } = await sb
-      .from('login_audit_logs')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(limit);
+    const [staffRes, adminRes] = await Promise.all([
+      sb
+        .from('login_audit_logs')
+        .select('*')
+        .neq('role', 'admin')
+        .order('created_at', { ascending: false })
+        .limit(limit),
+      sb
+        .from('login_audit_logs')
+        .select('*')
+        .eq('role', 'admin')
+        .order('created_at', { ascending: false })
+        .limit(80),
+    ]);
 
-    if (error) throw error;
-    return (data || []) as LoginAuditLog[];
+    if (staffRes.error) throw staffRes.error;
+    if (adminRes.error) throw adminRes.error;
+
+    const mergedMap = new Map<string, LoginAuditLog>();
+    for (const row of [...(staffRes.data || []), ...(adminRes.data || [])]) {
+      const log = row as LoginAuditLog;
+      if (log.id && !mergedMap.has(log.id)) {
+        mergedMap.set(log.id, log);
+      }
+    }
+
+    return Array.from(mergedMap.values()).sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
   } catch (err) {
     console.warn('fetchLoginAuditLogs failed:', err);
     return [];
@@ -589,30 +612,43 @@ export async function fetchLoginAuditLogs(limit = 150): Promise<LoginAuditLog[]>
 }
 
 /**
- * Obtiene el último acceso exitoso registrado de cada cliente/usuario.
+ * Obtiene el último acceso exitoso registrado de cada cliente/usuario y administrador.
+ * Consulta por separado empleados (role != 'admin') y admins para evitar que el volumen
+ * de logs de administradores oculte el último ingreso de cocineros, mozos o dueños.
  * Retorna un mapa: { [client_id]: LoginAuditLog, [client_name]: LoginAuditLog }
  */
 export async function fetchLatestClientLogins(): Promise<Record<string, LoginAuditLog>> {
   const sb = getSupabase();
   if (!sb) return {};
   try {
-    const { data, error } = await sb
-      .from('login_audit_logs')
-      .select('*')
-      .eq('status', 'success')
-      .order('created_at', { ascending: false })
-      .limit(300);
+    const [staffRes, adminRes] = await Promise.all([
+      sb
+        .from('login_audit_logs')
+        .select('*')
+        .eq('status', 'success')
+        .neq('role', 'admin')
+        .order('created_at', { ascending: false })
+        .limit(500),
+      sb
+        .from('login_audit_logs')
+        .select('*')
+        .eq('status', 'success')
+        .eq('role', 'admin')
+        .order('created_at', { ascending: false })
+        .limit(100),
+    ]);
 
-    if (error) throw error;
+    if (staffRes.error) throw staffRes.error;
+    if (adminRes.error) throw adminRes.error;
+
     const map: Record<string, LoginAuditLog> = {};
-    if (data) {
-      for (const log of data) {
-        if (log.client_id && !map[log.client_id]) {
-          map[log.client_id] = log as LoginAuditLog;
-        }
-        if (log.client_name && !map[log.client_name]) {
-          map[log.client_name] = log as LoginAuditLog;
-        }
+    const rows = [...(staffRes.data || []), ...(adminRes.data || [])];
+    for (const log of rows) {
+      if (log.client_id && !map[log.client_id]) {
+        map[log.client_id] = log as LoginAuditLog;
+      }
+      if (log.client_name && !map[log.client_name]) {
+        map[log.client_name] = log as LoginAuditLog;
       }
     }
     return map;

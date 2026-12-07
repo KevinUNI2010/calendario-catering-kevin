@@ -136,6 +136,117 @@ function getClientIp(req: VercelRequest): string {
   return req.socket?.remoteAddress || 'unknown';
 }
 
+function detectDeviceFromUserAgent(ua: string): string {
+  if (!ua) return 'Dispositivo Desconocido';
+
+  let os = 'Dispositivo';
+  let browser = 'Navegador';
+
+  if (/Android/i.test(ua)) {
+    if (/Samsung/i.test(ua)) os = 'Samsung';
+    else if (/Xiaomi|Redmi|POCO/i.test(ua)) os = 'Xiaomi/Redmi';
+    else if (/Huawei|HONOR/i.test(ua)) os = 'Honor/Huawei';
+    else if (/Motorola|Moto/i.test(ua)) os = 'Motorola';
+    else os = 'Android';
+  } else if (/iPhone/i.test(ua)) {
+    os = 'iPhone';
+  } else if (/iPad/i.test(ua)) {
+    os = 'iPad';
+  } else if (/Windows/i.test(ua)) {
+    os = 'Windows PC';
+  } else if (/Macintosh|Mac OS X/i.test(ua)) {
+    os = 'Mac';
+  } else if (/Linux/i.test(ua)) {
+    os = 'Linux';
+  }
+
+  if (/Edg/i.test(ua)) {
+    browser = 'Edge';
+  } else if (/OPR|Opera/i.test(ua)) {
+    browser = 'Opera';
+  } else if (/Chrome|CriOS/i.test(ua)) {
+    browser = 'Chrome';
+  } else if (/Safari/i.test(ua) && !/Chrome/i.test(ua)) {
+    browser = 'Safari';
+  } else if (/Firefox|FxiOS/i.test(ua)) {
+    browser = 'Firefox';
+  }
+
+  const isMobile = /Mobi|Android|iPhone|iPad/i.test(ua);
+  const icon = isMobile ? '📱' : '💻';
+  return `${icon} ${os} · ${browser}`;
+}
+
+function getServerSupabaseClient() {
+  const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+  const supabaseKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY;
+
+  if (!supabaseUrl || !supabaseKey || !supabaseUrl.startsWith('http') || supabaseUrl.includes('xyzcompany')) {
+    return null;
+  }
+  return createClient(supabaseUrl, supabaseKey);
+}
+
+async function recordPinAuditLog(
+  req: VercelRequest,
+  params: {
+    client_id?: string | null;
+    client_name: string;
+    role: string;
+    status: 'success' | 'failed';
+    failure_reason?: string | null;
+    deduplicateWindowMs?: number;
+  }
+): Promise<void> {
+  const sb = getServerSupabaseClient();
+  if (!sb) return;
+
+  const task = (async () => {
+    try {
+      if (params.deduplicateWindowMs && params.client_id && params.status === 'success') {
+        const cutoffIso = new Date(Date.now() - params.deduplicateWindowMs).toISOString();
+        const { data: recentLog } = await sb
+          .from('login_audit_logs')
+          .select('id')
+          .eq('client_id', params.client_id)
+          .eq('status', 'success')
+          .gte('created_at', cutoffIso)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (recentLog) {
+          return;
+        }
+      }
+
+      const ua = String(req.headers['user-agent'] || '');
+      const ip = getClientIp(req);
+      await sb.from('login_audit_logs').insert({
+        client_id: params.client_id || null,
+        client_name: params.client_name,
+        role: params.role || 'viewer',
+        method: 'pin',
+        status: params.status,
+        failure_reason: params.failure_reason || null,
+        device: detectDeviceFromUserAgent(ua),
+        user_agent: ua,
+        ip_address: ip && ip !== 'unknown' ? ip : null,
+      });
+    } catch (err) {
+      console.warn('Advertencia al auditar PIN en servidor:', err);
+    }
+  })();
+
+  await Promise.race([
+    task,
+    new Promise<void>((resolve) => setTimeout(resolve, 1800)),
+  ]);
+}
+
 function pruneExpiredIpRecords(now: number) {
   if (attemptsByIp.size < 2000) return;
   for (const [ip, rec] of attemptsByIp.entries()) {
@@ -254,6 +365,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       };
       const refreshedToken = signPinSessionToken(refreshedPayload);
 
+      // Registrar ingreso/reapertura de sesión persistente en auditoría (deduplicado para no saturar refrescos en segundo plano)
+      const auditOpen = Boolean(body?.auditOpen);
+      const deduplicateWindowMs = auditOpen ? 2 * 60 * 1000 : 15 * 60 * 1000;
+      await recordPinAuditLog(req, {
+        client_id: refreshedPayload.id || null,
+        client_name: refreshedPayload.name,
+        role: refreshedPayload.role,
+        status: 'success',
+        deduplicateWindowMs,
+      });
+
       return res.status(200).json({
         ok: true,
         valid: true,
@@ -271,6 +393,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (action === 'login') {
       const lockStatus = getIpLockStatus(clientIp, now);
       if (lockStatus.lockedOut) {
+        await recordPinAuditLog(req, {
+          client_name: 'PIN Bloqueado (5 intentos)',
+          role: 'invitado',
+          status: 'failed',
+          failure_reason: 'Bloqueo temporal tras múltiples intentos fallidos',
+        });
         return res.status(429).json({
           ok: false,
           lockedOut: true,
@@ -283,6 +411,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const rawPin = typeof body?.pin === 'string' ? body.pin.trim() : '';
       if (rawPin.length < 4 || rawPin.length > 12) {
         const failure = recordIpFailure(clientIp, now);
+        await recordPinAuditLog(req, {
+          client_name: failure.lockedOut ? 'PIN Bloqueado (5 intentos)' : 'PIN No Reconocido',
+          role: 'invitado',
+          status: 'failed',
+          failure_reason: failure.lockedOut
+            ? 'Bloqueo temporal tras múltiples intentos fallidos'
+            : 'Formato de PIN inválido',
+        });
         return res.status(failure.lockedOut ? 429 : 400).json({
           ok: false,
           ...failure,
@@ -313,6 +449,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       if (!verifiedClient || !ALLOWED_PIN_ROLES.has(verifiedClient.role || 'dueño')) {
         const failure = recordIpFailure(clientIp, now);
+        await recordPinAuditLog(req, {
+          client_name: failure.lockedOut ? 'PIN Bloqueado (5 intentos)' : 'PIN No Reconocido',
+          role: 'invitado',
+          status: 'failed',
+          failure_reason: failure.lockedOut
+            ? 'Bloqueo temporal tras múltiples intentos fallidos'
+            : 'PIN incorrecto',
+        });
         return res.status(failure.lockedOut ? 429 : 401).json({
           ok: false,
           ...failure,
@@ -336,6 +480,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         exp: now + PIN_INACTIVITY_MS,
       };
       const token = signPinSessionToken(payload);
+
+      await recordPinAuditLog(req, {
+        client_id: payload.id,
+        client_name: payload.name,
+        role: payload.role,
+        status: 'success',
+      });
 
       return res.status(200).json({
         ok: true,
