@@ -251,7 +251,9 @@ export async function verifyStoredPinSession(options?: { auditOpen?: boolean }):
     };
   };
 
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  const isOfflineNow = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+  if (isOfflineNow()) {
     return buildOfflineFallback();
   }
 
@@ -302,13 +304,13 @@ export async function verifyStoredPinSession(options?: { auditOpen?: boolean }):
     }
 
     // Si el dispositivo perdió la conexión durante el request, continuar con respaldo offline
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (isOfflineNow()) {
       return buildOfflineFallback();
     }
     return { valid: false, reason: 'network_blocked' };
   } catch {
     // Error de red: permitir caché offline únicamente si realmente no hay conexión
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (isOfflineNow()) {
       return buildOfflineFallback();
     }
     return { valid: false, reason: 'network_blocked' };

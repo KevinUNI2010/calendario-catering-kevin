@@ -448,7 +448,7 @@ const ACCESS_CACHE_KEYS = {
 } as const;
 
 function isDeviceOffline(): boolean {
-  return typeof navigator !== 'undefined' && !navigator.onLine;
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
 }
 
 function readAccessCache<T>(key: string, fallback: T): T {
