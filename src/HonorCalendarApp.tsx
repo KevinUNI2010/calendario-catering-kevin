@@ -45,6 +45,7 @@ import { ScanFichaQuickModal } from './components/ScanFichaQuickModal';
 import { buildScannedEventDraft } from './utils/scanFichaClient';
 import { RagFloatingButton } from './components/rag/RagFloatingButton';
 import { RagChatModal } from './components/rag/RagChatModal';
+import { SyncStatusBanner, SyncState } from './components/SyncStatusBanner';
 import { 
   isSupabaseConfigured, 
   fetchSupabaseEvents, 
@@ -100,6 +101,11 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
     const cachedLocs = getCachedLocales();
     return !(cachedEvts && cachedEvts.length > 0 && cachedLocs && cachedLocs.length > 0);
   });
+  const [syncState, setSyncState] = useState<SyncState>(() =>
+    isSupabaseConfigured() && (typeof navigator === 'undefined' || navigator.onLine)
+      ? 'syncing'
+      : 'idle'
+  );
 
   // Auto-sync selectedLocalIds whenever locales become available on first load
   useEffect(() => {
@@ -180,8 +186,9 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
 
   // Sync with Supabase Database and Realtime if credentials are provided (Vercel-ready)
   useEffect(() => {
-    if (!isSupabaseConfigured()) {
+    if (!isSupabaseConfigured() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
       setIsLoadingData(false);
+      setSyncState('idle');
       return;
     }
 
@@ -189,6 +196,9 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
     const safetyTimer = setTimeout(() => {
       setIsLoadingData(false);
     }, 2500);
+    const syncSafetyTimer = setTimeout(() => {
+      setSyncState((prev) => (prev === 'syncing' ? 'idle' : prev));
+    }, 10000);
 
     Promise.all([
       fetchSupabaseLocales(),
@@ -196,6 +206,7 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
       fetchSupabaseEvents(session)
     ]).then(([supaLocales, supaMenu, supaEvents]) => {
       clearTimeout(safetyTimer);
+      clearTimeout(syncSafetyTimer);
       if (supaLocales !== null) {
         setAllLocales(supaLocales);
         saveCachedLocales(supaLocales);
@@ -237,10 +248,13 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
         saveCachedEvents(supaEvents);
       }
       setIsLoadingData(false);
+      setSyncState(supaEvents !== null ? 'synced' : 'error');
     }).catch((err) => {
       clearTimeout(safetyTimer);
+      clearTimeout(syncSafetyTimer);
       console.warn('Error fetching Supabase data on first load:', err);
       setIsLoadingData(false);
+      setSyncState('error');
     });
 
     // Realtime subscriptions
@@ -689,6 +703,11 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
 
         {/* View Component */}
         <main className="flex-1 flex flex-col h-full overflow-hidden bg-white dark:bg-gray-900 relative">
+          <SyncStatusBanner
+            isOnline={isOnline}
+            syncState={syncState}
+            isBlockedByInitialLoader={isLoadingData && events.length === 0}
+          />
           {isLoadingData && events.length === 0 && (
             <div className="absolute inset-0 z-20 bg-white/70 dark:bg-black/70 backdrop-blur-2xs flex flex-col items-center justify-center gap-3 animate-in fade-in duration-150">
               <div className="w-9 h-9 border-3 border-blue-600 border-t-transparent rounded-full animate-spin" />
