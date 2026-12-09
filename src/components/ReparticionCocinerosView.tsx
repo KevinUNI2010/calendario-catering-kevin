@@ -73,21 +73,23 @@ interface ActiveDrag {
 
 const ACTIVE_DATE_SESSION_KEY = 'reparticion_active_work_date_v1';
 
-const COOK_TONES: PillTone[] = [
-  { bg: '#EFF6FF', darkBg: '#1E3A8A', border: '#60A5FA', text: '#1E3A8A', darkText: '#DBEAFE', iconBg: '#DBEAFE' },
-  { bg: '#ECFDF5', darkBg: '#064E3B', border: '#34D399', text: '#065F46', darkText: '#D1FAE5', iconBg: '#D1FAE5' },
-  { bg: '#F5F3FF', darkBg: '#4C1D95', border: '#A78BFA', text: '#5B21B6', darkText: '#EDE9FE', iconBg: '#EDE9FE' },
-  { bg: '#ECFEFF', darkBg: '#164E63', border: '#22D3EE', text: '#155E75', darkText: '#CFFAFE', iconBg: '#CFFAFE' },
-  { bg: '#EEF2FF', darkBg: '#312E81', border: '#818CF8', text: '#3730A3', darkText: '#E0E7FF', iconBg: '#E0E7FF' },
-];
+const COOK_TONE: PillTone = {
+  bg: '#FFF7ED',
+  darkBg: '#7C2D12',
+  border: '#FB923C',
+  text: '#9A3412',
+  darkText: '#FFEDD5',
+  iconBg: '#FFEDD5',
+};
 
-const WAITER_TONES: PillTone[] = [
-  { bg: '#FFF7ED', darkBg: '#7C2D12', border: '#FB923C', text: '#9A3412', darkText: '#FFEDD5', iconBg: '#FFEDD5' },
-  { bg: '#FEFCE8', darkBg: '#713F12', border: '#FACC15', text: '#854D0E', darkText: '#FEF9C3', iconBg: '#FEF9C3' },
-  { bg: '#FFF1F2', darkBg: '#881337', border: '#FB7185', text: '#9F1239', darkText: '#FFE4E6', iconBg: '#FFE4E6' },
-  { bg: '#FDF2F8', darkBg: '#831843', border: '#F472B6', text: '#9D174D', darkText: '#FCE7F3', iconBg: '#FCE7F3' },
-  { bg: '#FEF3C7', darkBg: '#78350F', border: '#F59E0B', text: '#92400E', darkText: '#FEF3C7', iconBg: '#FDE68A' },
-];
+const WAITER_TONE: PillTone = {
+  bg: '#ECFEFF',
+  darkBg: '#164E63',
+  border: '#22D3EE',
+  text: '#155E75',
+  darkText: '#CFFAFE',
+  iconBg: '#CFFAFE',
+};
 
 function getInitialWorkDate(): string {
   try {
@@ -100,12 +102,7 @@ function getInitialWorkDate(): string {
 }
 
 function getToneForMember(member: StaffMember): PillTone {
-  let hash = 0;
-  for (let i = 0; i < member.id.length; i++) {
-    hash = (hash * 31 + member.id.charCodeAt(i)) >>> 0;
-  }
-  const palette = member.role === 'cocinero' ? COOK_TONES : WAITER_TONES;
-  return palette[hash % palette.length];
+  return member.role === 'cocinero' ? COOK_TONE : WAITER_TONE;
 }
 
 function getNextOrderIndex(siblings: StaffAssignment[]): number {
@@ -205,8 +202,9 @@ const StaffPill: React.FC<StaffPillProps> = ({
         touchAction: 'none',
       }}
       className={[
-        'inline-flex items-center gap-1 sm:gap-2 rounded-full border-[1.5px]',
-        'h-7 sm:h-9 pl-1 pr-2 sm:pl-2 sm:pr-3.5 max-w-full select-none',
+        'inline-flex items-center justify-center gap-1.5 rounded-full border-[1.5px]',
+        'h-8 sm:h-9 max-w-full select-none',
+        member.photoUrl ? 'pl-1 pr-3 sm:pl-1.5 sm:pr-3.5' : 'px-3 sm:px-3.5',
         'transition-transform duration-150 ease-out',
         isFloating
           ? 'scale-105 shadow-2xl ring-4 ring-blue-500/30 cursor-grabbing'
@@ -217,31 +215,16 @@ const StaffPill: React.FC<StaffPillProps> = ({
         isGhost ? 'opacity-25 scale-95' : 'opacity-100',
       ].join(' ')}
     >
-      {member.photoUrl ? (
+      {member.photoUrl && (
         <img
           src={member.photoUrl}
           alt={member.name}
           draggable={false}
-          className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover shrink-0 pointer-events-none border border-white/60"
+          className="w-6 h-6 rounded-full object-cover shrink-0 pointer-events-none border border-white/60"
         />
-      ) : (
-        <span
-          style={
-            !isDarkMode
-              ? { backgroundColor: tone.iconBg }
-              : { backgroundColor: 'rgba(255,255,255,0.14)' }
-          }
-          className="w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0"
-        >
-          {member.role === 'cocinero' ? (
-            <ChefHat className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
-          ) : (
-            <UtensilsCrossed className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
-          )}
-        </span>
       )}
 
-      <span className="text-[11px] sm:text-[13px] font-bold leading-none whitespace-nowrap truncate">
+      <span className="text-[12px] sm:text-[13px] font-bold leading-none whitespace-nowrap truncate">
         {member.name}
       </span>
     </div>
@@ -764,16 +747,16 @@ export const ReparticionCocinerosView: React.FC = () => {
       shortTitle: 'Cocineros',
       items: unassignedCooks,
       Icon: ChefHat,
-      badgeClass: 'bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300',
-      activeRing: 'border-blue-500 bg-blue-50/80 dark:bg-blue-950/30 ring-4 ring-blue-500/15',
+      badgeClass: 'bg-orange-100 text-orange-700 dark:bg-orange-950/70 dark:text-orange-300',
+      activeRing: 'border-orange-500 bg-orange-50/80 dark:bg-orange-950/30 ring-4 ring-orange-500/15',
     },
     {
       role: 'mozo' as const,
       shortTitle: 'Mozos',
       items: unassignedWaiters,
       Icon: UtensilsCrossed,
-      badgeClass: 'bg-orange-100 text-orange-700 dark:bg-orange-950/70 dark:text-orange-300',
-      activeRing: 'border-orange-500 bg-orange-50/80 dark:bg-orange-950/30 ring-4 ring-orange-500/15',
+      badgeClass: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-950/70 dark:text-cyan-300',
+      activeRing: 'border-cyan-500 bg-cyan-50/80 dark:bg-cyan-950/30 ring-4 ring-cyan-500/15',
     },
   ];
 
@@ -1011,12 +994,12 @@ export const ReparticionCocinerosView: React.FC = () => {
           })}
         </section>
 
-        {/* Tablero de Locales: 2 columnas en móvil, 3 columnas (3x2) en desktop */}
+        {/* Tablero de Locales: 2 columnas en móvil, 3 columnas (3x2) en desktop con subgrid para alinear la línea Cocineros/Mozos */}
         <section
           aria-label="Tablero de repartición de locales"
           className="rounded-2xl sm:rounded-3xl border-2 sm:border-[3px] border-slate-700 dark:border-slate-500 bg-white dark:bg-slate-900 shadow-lg overflow-hidden"
         >
-          <div className="grid grid-cols-2 lg:grid-cols-3 bg-slate-700 dark:bg-slate-600 gap-[2px]">
+          <div className="grid grid-cols-2 lg:grid-cols-3 bg-slate-700 dark:bg-slate-600 gap-x-[2px] gap-y-0 -mb-[2px]">
             {visibleLocales.map((local) => {
               const colorObj = getEventColor(local.colorId);
               const localColor = colorObj.bg;
@@ -1085,7 +1068,7 @@ export const ReparticionCocinerosView: React.FC = () => {
                         : undefined,
                     }}
                     className={[
-                      'flex flex-col flex-1 transition-all duration-150 relative',
+                      'flex flex-col transition-all duration-150 relative',
                       isBottom ? 'border-t-2 border-dashed' : '',
                       isWrongZone ? 'opacity-50' : 'opacity-100',
                       isSelectableTarget ? 'cursor-pointer' : '',
@@ -1097,28 +1080,28 @@ export const ReparticionCocinerosView: React.FC = () => {
                     >
                       <div className="flex items-center gap-1 min-w-0">
                         {role === 'cocinero' ? (
-                          <ChefHat className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                          <ChefHat className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-orange-600 dark:text-orange-400 shrink-0" />
                         ) : (
-                          <UtensilsCrossed className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-orange-600 dark:text-orange-400 shrink-0" />
+                          <UtensilsCrossed className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
                         )}
-                        <span className="text-[9.5px] sm:text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 truncate">
+                        <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 truncate">
                           {label}
                         </span>
                       </div>
 
                       <span
                         className={[
-                          'text-[9.5px] sm:text-[10px] font-extrabold px-1.5 py-0.5 rounded-full leading-none',
+                          'text-[10px] font-extrabold px-1.5 py-0.5 rounded-full leading-none',
                           role === 'cocinero'
-                            ? 'bg-blue-100/90 text-blue-700 dark:bg-blue-950/90 dark:text-blue-300'
-                            : 'bg-orange-100/90 text-orange-700 dark:bg-orange-950/90 dark:text-orange-300',
+                            ? 'bg-orange-100/90 text-orange-800 dark:bg-orange-950/90 dark:text-orange-300'
+                            : 'bg-cyan-100/90 text-cyan-800 dark:bg-cyan-950/90 dark:text-cyan-300',
                         ].join(' ')}
                       >
                         {items.length}
                       </span>
                     </div>
 
-                    <div className="flex-1 min-h-[68px] sm:min-h-[92px] lg:min-h-[112px] p-1.5 sm:p-3 flex flex-wrap items-start content-start gap-1 sm:gap-2">
+                    <div className="flex-1 min-h-[68px] sm:min-h-[92px] lg:min-h-[112px] p-1.5 sm:p-3 flex flex-wrap items-start content-start gap-1.5 sm:gap-2">
                       {items.length === 0 ? (
                         <div className="w-full flex items-center justify-center py-2 pointer-events-none">
                           <span
@@ -1169,7 +1152,7 @@ export const ReparticionCocinerosView: React.FC = () => {
                     backgroundColor: isDarkMode ? '#0f172a' : '#ffffff',
                     backgroundImage: cardDiffusedBg,
                   }}
-                  className="flex flex-col"
+                  className="row-span-3 grid grid-rows-subgrid border-b-[2px] border-slate-700 dark:border-slate-600"
                 >
                   <div
                     style={{

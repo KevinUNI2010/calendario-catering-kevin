@@ -432,8 +432,8 @@ export const StaffCrudModal: React.FC<StaffCrudModalProps> = ({
                             className={[
                               'w-10 h-10 rounded-full border-2 flex items-center justify-center shrink-0',
                               isMozo
-                                ? 'bg-orange-50 border-orange-300 text-orange-700 dark:bg-orange-950/60 dark:border-orange-700 dark:text-orange-300'
-                                : 'bg-blue-50 border-blue-300 text-blue-700 dark:bg-blue-950/60 dark:border-blue-700 dark:text-blue-300',
+                                ? 'bg-cyan-50 border-cyan-300 text-cyan-700 dark:bg-cyan-950/60 dark:border-cyan-700 dark:text-cyan-300'
+                                : 'bg-orange-50 border-orange-300 text-orange-700 dark:bg-orange-950/60 dark:border-orange-700 dark:text-orange-300',
                             ].join(' ')}
                           >
                             {isMozo ? (
@@ -453,8 +453,8 @@ export const StaffCrudModal: React.FC<StaffCrudModalProps> = ({
                               className={[
                                 'text-[10px] font-bold px-1.5 py-0.5 rounded-full',
                                 isMozo
-                                  ? 'bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300'
-                                  : 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300',
+                                  ? 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/50 dark:text-cyan-300'
+                                  : 'bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-300',
                               ].join(' ')}
                             >
                               {isMozo ? 'Mozo' : 'Cocinero'}
@@ -584,8 +584,8 @@ export const StaffCrudModal: React.FC<StaffCrudModalProps> = ({
                     className={[
                       'w-16 h-16 rounded-full border-2 flex items-center justify-center',
                       role === 'mozo'
-                        ? 'bg-orange-50 border-orange-300 text-orange-600 dark:bg-orange-950/50 dark:border-orange-700'
-                        : 'bg-blue-50 border-blue-300 text-blue-600 dark:bg-blue-950/50 dark:border-blue-700',
+                        ? 'bg-cyan-50 border-cyan-300 text-cyan-600 dark:bg-cyan-950/50 dark:border-cyan-700'
+                        : 'bg-orange-50 border-orange-300 text-orange-600 dark:bg-orange-950/50 dark:border-orange-700',
                     ].join(' ')}
                   >
                     {role === 'mozo' ? (
@@ -649,7 +649,7 @@ export const StaffCrudModal: React.FC<StaffCrudModalProps> = ({
                   className={[
                     'flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border-2 text-xs font-extrabold transition-all',
                     role === 'cocinero'
-                      ? 'border-blue-500 bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-200 shadow-xs'
+                      ? 'border-orange-500 bg-orange-50 text-orange-800 dark:bg-orange-950/60 dark:text-orange-200 shadow-xs'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400',
                   ].join(' ')}
                 >
@@ -662,7 +662,7 @@ export const StaffCrudModal: React.FC<StaffCrudModalProps> = ({
                   className={[
                     'flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border-2 text-xs font-extrabold transition-all',
                     role === 'mozo'
-                      ? 'border-orange-500 bg-orange-50 text-orange-800 dark:bg-orange-950/60 dark:text-orange-200 shadow-xs'
+                      ? 'border-cyan-500 bg-cyan-50 text-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-200 shadow-xs'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400',
                   ].join(' ')}
                 >
