@@ -2,10 +2,6 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
-  RotateCcw,
-  Sparkles,
-  Sun,
-  Moon,
   ChefHat,
   UtensilsCrossed,
   X,
@@ -13,16 +9,15 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Database,
   Pencil,
   ArrowLeftRight,
   Plus,
   Loader2,
   Check,
+  Copy,
   RefreshCw,
   LogIn,
-  MapPin,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Local, StaffAssignment, StaffMember, StaffRole } from '../types';
@@ -31,8 +26,6 @@ import {
   CORE_LOCAL_ORDER,
   DEFAULT_FALLBACK_LOCALES,
   ReparticionDbMode,
-  clearAssignmentsForDateDb,
-  copyAssignmentsBetweenDatesDb,
   deleteStaffMemberDb,
   getLocalDateKey,
   loadAssignmentsForDate,
@@ -118,7 +111,6 @@ function getToneForMember(member: StaffMember): PillTone {
 function getNextOrderIndex(siblings: StaffAssignment[]): number {
   if (siblings.length === 0) return 1;
   const maxOrder = siblings.reduce((max, item) => Math.max(max, Number(item.x) || 0), 0);
-  // Mantener dentro del rango seguro de NUMERIC(5,2) en PostgreSQL
   return maxOrder >= 900 ? siblings.length + 1 : Math.round(maxOrder) + 1;
 }
 
@@ -173,10 +165,6 @@ interface StaffPillProps {
   onToggleSelect?: (staffId: string) => void;
 }
 
-/**
- * Chip/cápsula estilo botón "Suscribirse" (rounded-full) para que los nombres
- * sean 100% legibles en móvil y se ordenen automáticamente en fila.
- */
 const StaffPill: React.FC<StaffPillProps> = ({
   member,
   isDarkMode,
@@ -217,8 +205,8 @@ const StaffPill: React.FC<StaffPillProps> = ({
         touchAction: 'none',
       }}
       className={[
-        'inline-flex items-center gap-1.5 sm:gap-2 rounded-full border-[1.5px]',
-        'h-9 sm:h-9 pl-1.5 pr-3 sm:pl-2 sm:pr-3.5 max-w-full select-none',
+        'inline-flex items-center gap-1 sm:gap-2 rounded-full border-[1.5px]',
+        'h-7 sm:h-9 pl-1 pr-2 sm:pl-2 sm:pr-3.5 max-w-full select-none',
         'transition-transform duration-150 ease-out',
         isFloating
           ? 'scale-105 shadow-2xl ring-4 ring-blue-500/30 cursor-grabbing'
@@ -234,7 +222,7 @@ const StaffPill: React.FC<StaffPillProps> = ({
           src={member.photoUrl}
           alt={member.name}
           draggable={false}
-          className="w-6 h-6 rounded-full object-cover shrink-0 pointer-events-none border border-white/60"
+          className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover shrink-0 pointer-events-none border border-white/60"
         />
       ) : (
         <span
@@ -243,17 +231,17 @@ const StaffPill: React.FC<StaffPillProps> = ({
               ? { backgroundColor: tone.iconBg }
               : { backgroundColor: 'rgba(255,255,255,0.14)' }
           }
-          className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
+          className="w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center shrink-0"
         >
           {member.role === 'cocinero' ? (
-            <ChefHat className="w-3.5 h-3.5" aria-hidden="true" />
+            <ChefHat className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
           ) : (
-            <UtensilsCrossed className="w-3.5 h-3.5" aria-hidden="true" />
+            <UtensilsCrossed className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
           )}
         </span>
       )}
 
-      <span className="text-xs sm:text-[13px] font-bold leading-none whitespace-nowrap truncate">
+      <span className="text-[11px] sm:text-[13px] font-bold leading-none whitespace-nowrap truncate">
         {member.name}
       </span>
     </div>
@@ -267,8 +255,6 @@ export const ReparticionCocinerosView: React.FC = () => {
   const [locales, setLocales] = useState<Local[]>(() =>
     sortLocalesByBusinessOrder(DEFAULT_FALLBACK_LOCALES)
   );
-  const [showAllLocales, setShowAllLocales] = useState<boolean>(false);
-  const [mobilePoolTab, setMobilePoolTab] = useState<'all' | 'mozo' | 'cocinero'>('all');
 
   const [staff, setStaff] = useState<StaffMember[]>(() => readLocalStaffCache());
   const [assignments, setAssignments] = useState<StaffAssignment[]>(() =>
@@ -277,7 +263,6 @@ export const ReparticionCocinerosView: React.FC = () => {
 
   const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null);
-  const [confirmClear, setConfirmClear] = useState<boolean>(false);
 
   const [isCrudOpen, setIsCrudOpen] = useState<boolean>(false);
   const [crudEditMemberId, setCrudEditMemberId] = useState<string | null>(null);
@@ -287,12 +272,9 @@ export const ReparticionCocinerosView: React.FC = () => {
   const [copiedSql, setCopiedSql] = useState<boolean>(false);
   const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
 
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
-    return (
-      document.documentElement.classList.contains('dark') ||
-      localStorage.getItem('calendario_dark_theme') === 'true'
-    );
-  });
+  const isDarkMode =
+    document.documentElement.classList.contains('dark') ||
+    localStorage.getItem('calendario_dark_theme') === 'true';
 
   const localZoneBoxRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const unassignedZoneRefs = useRef<Record<StaffRole, HTMLDivElement | null>>({
@@ -361,7 +343,6 @@ export const ReparticionCocinerosView: React.FC = () => {
     if (prevLoadedDateRef.current === workDate) return;
     prevLoadedDateRef.current = workDate;
     setSelectedStaffId(null);
-    setConfirmClear(false);
     loadAssignmentsForDate(workDate, dbModeRef.current).then((list) => {
       assignmentsRef.current = list;
       setAssignments(list);
@@ -396,12 +377,6 @@ export const ReparticionCocinerosView: React.FC = () => {
   }, [dbMode, workDate]);
 
   useEffect(() => {
-    if (!confirmClear) return;
-    const timer = window.setTimeout(() => setConfirmClear(false), 3200);
-    return () => window.clearTimeout(timer);
-  }, [confirmClear]);
-
-  useEffect(() => {
     if (!isSqlModalOpen || sqlContent) return;
     fetch('/reparticion-schema.sql')
       .then((res) => (res.ok ? res.text() : ''))
@@ -411,27 +386,15 @@ export const ReparticionCocinerosView: React.FC = () => {
       .catch(() => {});
   }, [isSqlModalOpen, sqlContent]);
 
-  const toggleTheme = () => {
-    const nextDark = !isDarkMode;
-    setIsDarkMode(nextDark);
-    if (nextDark) {
-      document.documentElement.classList.add('dark');
-      localStorage.setItem('calendario_dark_theme', 'true');
-    } else {
-      document.documentElement.classList.remove('dark');
-      localStorage.setItem('calendario_dark_theme', 'false');
-    }
-  };
-
   const visibleLocales = useMemo(() => {
-    if (showAllLocales || locales.length <= 6) return locales;
+    if (locales.length <= 6) return locales;
     const assignedLocalIds = new Set(assignments.map((a) => a.localId));
     return locales.filter((loc) => {
       const upper = loc.name.toUpperCase().trim();
       const isCore = CORE_LOCAL_ORDER.some((k) => upper.includes(k));
       return isCore || assignedLocalIds.has(loc.id);
     });
-  }, [locales, assignments, showAllLocales]);
+  }, [locales, assignments]);
 
   const zoneKey = (localId: string, role: StaffRole) => `${localId}:${role}`;
 
@@ -469,10 +432,6 @@ export const ReparticionCocinerosView: React.FC = () => {
     [visibleLocales]
   );
 
-  /**
-   * Coloca o mueve al empleado en el local indicado ordenándolo automáticamente
-   * al final de la fila ordenada (sin superposición ni posiciones sueltas).
-   */
   const placeStaffInLocal = useCallback(
     async (staffId: string, role: StaffRole, localId: string) => {
       const currentDate = workDateRef.current;
@@ -480,7 +439,6 @@ export const ReparticionCocinerosView: React.FC = () => {
       const prev = assignmentsRef.current;
       const existing = prev.find((a) => a.staffId === staffId);
 
-      // Si ya estaba en la misma zona del mismo local, mantener su orden
       if (existing && existing.localId === localId && existing.assignedRole === role) {
         return;
       }
@@ -668,7 +626,6 @@ export const ReparticionCocinerosView: React.FC = () => {
     setSelectedStaffId(null);
   };
 
-  // CRUD callbacks
   const handleSaveMember = async (member: StaffMember) => {
     const previous = staffRef.current.find((m) => m.id === member.id);
     const { saved } = await saveStaffMemberDb(member, dbMode);
@@ -738,92 +695,6 @@ export const ReparticionCocinerosView: React.FC = () => {
     );
   };
 
-  const handleClearDay = async () => {
-    if (!confirmClear) {
-      setConfirmClear(true);
-      return;
-    }
-    setConfirmClear(false);
-    assignmentsRef.current = [];
-    setAssignments([]);
-    syncAssignmentsCache(workDate, []);
-    setSelectedStaffId(null);
-    await clearAssignmentsForDateDb(workDate, dbMode);
-    toast.success('Tablero del día limpiado', {
-      id: 'reparticion-status',
-      position: 'bottom-center',
-      duration: 1800,
-    });
-  };
-
-  const handleCopyPreviousDay = async () => {
-    const prevDate = shiftDateKey(workDate, -1);
-    const copied = await copyAssignmentsBetweenDatesDb(prevDate, workDate, staff, dbMode);
-    if (copied.length === 0) {
-      toast.error('No hay reparto guardado en el día anterior para copiar', {
-        id: 'reparticion-status',
-        position: 'bottom-center',
-        duration: 2200,
-      });
-      return;
-    }
-    assignmentsRef.current = copied;
-    setAssignments(copied);
-    setSelectedStaffId(null);
-    toast.success(`Copiados ${copied.length} empleados desde el día anterior`, {
-      id: 'reparticion-status',
-      position: 'bottom-center',
-      duration: 2000,
-    });
-  };
-
-  const handleAutoDistributeRemaining = async () => {
-    if (visibleLocales.length === 0) return;
-    const unassigned = activeStaff.filter((m) => !assignmentByStaffId.has(m.id));
-    if (unassigned.length === 0) {
-      toast('Todos los empleados activos ya están asignados hoy', {
-        id: 'reparticion-status',
-        position: 'bottom-center',
-        duration: 1800,
-      });
-      return;
-    }
-
-    const nextList = [...assignmentsRef.current];
-    const newlyAdded: StaffAssignment[] = [];
-
-    (['cocinero', 'mozo'] as StaffRole[]).forEach((role) => {
-      const roleUnassigned = unassigned.filter((m) => m.role === role);
-      roleUnassigned.forEach((member, idx) => {
-        const local = visibleLocales[idx % visibleLocales.length];
-        const siblings = nextList.filter(
-          (a) => a.localId === local.id && a.assignedRole === role
-        );
-        const created: StaffAssignment = {
-          workDate,
-          staffId: member.id,
-          localId: local.id,
-          assignedRole: role,
-          x: getNextOrderIndex(siblings),
-          y: 50,
-          updatedAt: new Date().toISOString(),
-        };
-        nextList.push(created);
-        newlyAdded.push(created);
-      });
-    });
-
-    assignmentsRef.current = nextList;
-    setAssignments(nextList);
-    syncAssignmentsCache(workDate, nextList);
-    await Promise.all(newlyAdded.map((item) => saveAssignmentDb(item, dbMode)));
-    toast.success(`Repartidos ${newlyAdded.length} empleados en los ${visibleLocales.length} locales`, {
-      id: 'reparticion-status',
-      position: 'bottom-center',
-      duration: 1800,
-    });
-  };
-
   const handleGoogleLoginHere = async () => {
     const sb = getSupabase();
     if (!sb) return;
@@ -882,7 +753,6 @@ export const ReparticionCocinerosView: React.FC = () => {
   const unassignedWaiters = activeWaiters.filter((m) => !assignmentByStaffId.has(m.id));
   const assignedCooksCount = activeCooks.length - unassignedCooks.length;
   const assignedWaitersCount = activeWaiters.length - unassignedWaiters.length;
-  const totalAssigned = assignedCooksCount + assignedWaitersCount;
 
   const draggedMember = activeDrag?.hasMoved
     ? activeStaff.find((m) => m.id === activeDrag.staffId) || null
@@ -891,9 +761,7 @@ export const ReparticionCocinerosView: React.FC = () => {
   const pools = [
     {
       role: 'cocinero' as const,
-      title: 'Cocineros Disponibles',
       shortTitle: 'Cocineros',
-      subtitle: 'Arriba de cada local',
       items: unassignedCooks,
       Icon: ChefHat,
       badgeClass: 'bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300',
@@ -901,9 +769,7 @@ export const ReparticionCocinerosView: React.FC = () => {
     },
     {
       role: 'mozo' as const,
-      title: 'Mozos Disponibles',
       shortTitle: 'Mozos',
-      subtitle: 'Abajo de cada local',
       items: unassignedWaiters,
       Icon: UtensilsCrossed,
       badgeClass: 'bg-orange-100 text-orange-700 dark:bg-orange-950/70 dark:text-orange-300',
@@ -913,30 +779,31 @@ export const ReparticionCocinerosView: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
-      {/* Cabecera compacta Mobile-First */}
-      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 py-2 sm:py-2.5">
+      {/* Cabecera minimalista Mobile-First */}
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 py-2.5">
         <div className="max-w-7xl mx-auto flex flex-col gap-2">
-          {/* Fila 1: Título + Estado + Acciones */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Fila 1: Título + solo punto verde de Supabase a la izquierda, y Personal a la derecha */}
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <Link
                 to="/admin"
-                className="p-1.5 sm:p-2 -ml-1 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                className="p-1.5 -ml-1 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
                 title="Volver al calendario"
               >
                 <ArrowLeft className="w-5 h-5" />
               </Link>
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                  <h1 className="text-sm sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
                     Repartición
                   </h1>
 
                   {dbMode === 'live' && (
-                    <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                      <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      <span>Supabase</span>
-                    </span>
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"
+                      title="Supabase en vivo"
+                      aria-label="Supabase en vivo"
+                    />
                   )}
 
                   {dbMode === 'missing_tables' && (
@@ -958,14 +825,16 @@ export const ReparticionCocinerosView: React.FC = () => {
                       className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
                     >
                       <LogIn className="w-3 h-3" />
-                      <span>{isLoggingIn ? '...' : 'Conectar nube'}</span>
+                      <span>{isLoggingIn ? '...' : 'Conectar'}</span>
                     </button>
                   )}
 
                   {dbMode === 'local_only' && (
-                    <span className="text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                      Local
-                    </span>
+                    <span
+                      className="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0"
+                      title="Modo local"
+                      aria-label="Modo local"
+                    />
                   )}
                 </div>
                 <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
@@ -974,71 +843,32 @@ export const ReparticionCocinerosView: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                onClick={() => openCrudForCreate(null)}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full text-xs font-extrabold bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 shadow-xs transition-colors"
-              >
-                <Users className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Editar Empleados ({staff.length})</span>
-                <span className="sm:hidden">Personal ({staff.length})</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleAutoDistributeRemaining}
-                className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
-                title="Distribuir automáticamente los empleados disponibles"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Reparto rápido</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleClearDay}
-                disabled={totalAssigned === 0}
-                className={[
-                  'inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full text-xs font-bold border transition-colors disabled:opacity-45',
-                  confirmClear
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-600'
-                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700',
-                ].join(' ')}
-                title="Vaciar repartición del día"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span className={confirmClear ? 'inline' : 'hidden sm:inline'}>
-                  {confirmClear ? 'Confirmar' : 'Vaciar'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="p-1.5 sm:p-2 rounded-full bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
-                title={isDarkMode ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
-              >
-                {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-            </div>
+            {/* Botón Personal arriba a la derecha */}
+            <button
+              type="button"
+              onClick={() => openCrudForCreate(null)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-extrabold bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 shadow-xs transition-colors shrink-0"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Personal ({staff.length})</span>
+            </button>
           </div>
 
-          {/* Fila 2: Fecha + Copiar ayer + Locales */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800/80 text-xs">
-            <div className="flex flex-wrap items-center gap-1.5">
+          {/* Fila 2: Fecha +4px más grande y limpia */}
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 type="button"
                 onClick={() => setWorkDate((d) => shiftDateKey(d, -1))}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700"
+                className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700"
                 title="Día anterior"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
 
-              <label className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold text-slate-800 dark:text-slate-100 cursor-pointer">
-                <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                <span className="capitalize text-[11px] sm:text-xs">
+              <label className="relative inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-extrabold text-slate-900 dark:text-slate-100 cursor-pointer">
+                <Calendar className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="capitalize text-[15px] sm:text-base leading-tight">
                   {formatReadableWorkDate(workDate)}
                 </span>
                 <input
@@ -1053,7 +883,7 @@ export const ReparticionCocinerosView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setWorkDate((d) => shiftDateKey(d, 1))}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700"
+                className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700"
                 title="Día siguiente"
               >
                 <ChevronRight className="w-4 h-4" />
@@ -1063,47 +893,22 @@ export const ReparticionCocinerosView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setWorkDate(getLocalDateKey())}
-                  className="px-2 py-1 rounded-lg font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 text-[11px]"
+                  className="px-2.5 py-1.5 rounded-xl font-bold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 text-xs"
                 >
                   Hoy
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={handleCopyPreviousDay}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 text-[11px]"
-                title="Copiar la repartición del día anterior"
-              >
-                <Copy className="w-3 h-3" />
-                <span>Copiar ayer</span>
-              </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              {locales.length > 6 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllLocales((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px]"
-                >
-                  <MapPin className="w-3 h-3" />
-                  <span>
-                    {visibleLocales.length}/{locales.length}
-                  </span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => refreshFromBackend(workDate)}
-                disabled={isLoading}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-white"
-                title="Sincronizar ahora"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => refreshFromBackend(workDate)}
+              disabled={isLoading}
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-white shrink-0"
+              title="Sincronizar ahora"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+            </button>
           </div>
         </div>
       </header>
@@ -1111,44 +916,13 @@ export const ReparticionCocinerosView: React.FC = () => {
       {/* Contenido principal */}
       <main
         className={[
-          'flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-6 py-3 sm:py-4 flex flex-col gap-3 sm:gap-4',
+          'flex-1 max-w-7xl w-full mx-auto px-2 sm:px-6 py-2.5 sm:py-4 flex flex-col gap-2.5 sm:gap-4',
           selectedMember ? 'pb-48 sm:pb-36' : 'pb-8',
         ].join(' ')}
       >
-        {/* Filtro rápido solo en móvil para no ocupar demasiada altura con ambas bandejas */}
-        <div className="flex lg:hidden items-center justify-between gap-2 bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-          <div className="flex items-center gap-1 flex-1">
-            {([
-              {
-                key: 'all' as const,
-                label: `Todos (${unassignedCooks.length + unassignedWaiters.length})`,
-              },
-              { key: 'mozo' as const, label: `Mozos (${unassignedWaiters.length})` },
-              { key: 'cocinero' as const, label: `Cocineros (${unassignedCooks.length})` },
-            ]).map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setMobilePoolTab(tab.key)}
-                className={[
-                  'flex-1 py-1.5 px-2 rounded-xl text-[11px] font-extrabold transition-colors whitespace-nowrap',
-                  mobilePoolTab === tab.key
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                    : 'text-slate-600 dark:text-slate-300',
-                ].join(' ')}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Bandejas de personal disponible */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 sm:gap-4">
+        {/* Bandejas en 2 columnas: Cocineros a la izquierda, Mozos a la derecha (en móvil y desktop) */}
+        <section className="grid grid-cols-2 gap-2 sm:gap-4">
           {pools.map((pool) => {
-            const isHiddenOnMobile =
-              mobilePoolTab !== 'all' && mobilePoolTab !== pool.role;
-
             const isPoolHovered = Boolean(
               activeDrag?.hasMoved &&
                 isSameDropTarget(activeDrag.hoveredTarget, {
@@ -1168,29 +942,23 @@ export const ReparticionCocinerosView: React.FC = () => {
                 }}
                 onClick={() => handleUnassignedPoolClick(pool.role)}
                 className={[
-                  isHiddenOnMobile ? 'hidden lg:block' : 'block',
-                  'rounded-2xl border-2 p-2.5 sm:p-3.5 transition-all duration-150',
+                  'rounded-2xl border-2 p-2 sm:p-3.5 transition-all duration-150 flex flex-col',
                   isPoolHovered
                     ? pool.activeRing
                     : 'border-dashed border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90',
                   isWrongPool ? 'opacity-55' : 'opacity-100',
                 ].join(' ')}
               >
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center justify-between gap-1.5 mb-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <div
-                      className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${pool.badgeClass}`}
+                      className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center shrink-0 ${pool.badgeClass}`}
                     >
-                      <pool.Icon className="w-3.5 h-3.5" />
+                      <pool.Icon className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                     </div>
-                    <div className="min-w-0">
-                      <h2 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-100 truncate">
-                        {pool.title} ({pool.items.length})
-                      </h2>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        {pool.subtitle} · Arrastra o toca para asignar
-                      </p>
-                    </div>
+                    <h2 className="text-[11px] sm:text-sm font-extrabold uppercase tracking-tight sm:tracking-wider text-slate-800 dark:text-slate-100 truncate">
+                      {pool.shortTitle} ({pool.items.length})
+                    </h2>
                   </div>
 
                   <button
@@ -1199,20 +967,21 @@ export const ReparticionCocinerosView: React.FC = () => {
                       e.stopPropagation();
                       openCrudForCreate(pool.role);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 shrink-0 transition-colors"
+                    className="inline-flex items-center gap-0.5 px-2 py-1 rounded-full text-[10px] sm:text-[11px] font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 shrink-0 transition-colors"
+                    title={`Agregar ${pool.shortTitle.toLowerCase()}`}
                   >
                     <Plus className="w-3 h-3" />
-                    <span>Agregar</span>
+                    <span className="hidden sm:inline">Agregar</span>
                   </button>
                 </div>
 
                 {isLoading && staff.length === 0 ? (
-                  <div className="py-3 flex items-center justify-center gap-2 text-xs text-slate-400">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Cargando personal...</span>
+                  <div className="py-3 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Cargando...</span>
                   </div>
                 ) : pool.items.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  <div className="flex flex-wrap items-start content-start gap-1 sm:gap-2">
                     {pool.items.map((member) => {
                       const isBeingDragged = Boolean(
                         activeDrag?.hasMoved && activeDrag.staffId === member.id
@@ -1233,8 +1002,8 @@ export const ReparticionCocinerosView: React.FC = () => {
                     })}
                   </div>
                 ) : (
-                  <div className="py-1.5 text-center text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                    Todos asignados en esta fecha. Arrastra uno aquí para regresarlo.
+                  <div className="py-2 text-center text-[11px] sm:text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    Todos asignados
                   </div>
                 )}
               </div>
@@ -1242,12 +1011,12 @@ export const ReparticionCocinerosView: React.FC = () => {
           })}
         </section>
 
-        {/* Tablero de Locales: Mobile-first 1 col -> Tablet 2 cols -> Desktop 3x2 */}
+        {/* Tablero de Locales: 2 columnas en móvil, 3 columnas (3x2) en desktop */}
         <section
           aria-label="Tablero de repartición de locales"
           className="rounded-2xl sm:rounded-3xl border-2 sm:border-[3px] border-slate-700 dark:border-slate-500 bg-white dark:bg-slate-900 shadow-lg overflow-hidden"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 bg-slate-700 dark:bg-slate-600 gap-[2px]">
+          <div className="grid grid-cols-2 lg:grid-cols-3 bg-slate-700 dark:bg-slate-600 gap-[2px]">
             {visibleLocales.map((local) => {
               const colorObj = getEventColor(local.colorId);
               const localColor = colorObj.bg;
@@ -1324,22 +1093,22 @@ export const ReparticionCocinerosView: React.FC = () => {
                   >
                     <div
                       style={{ borderBottomColor: hexToRgba(localColor, 0.16) }}
-                      className="flex items-center justify-between px-2.5 sm:px-3 py-1 bg-white/45 dark:bg-slate-900/45 backdrop-blur-[2px] border-b"
+                      className="flex items-center justify-between px-2 sm:px-3 py-1 bg-white/45 dark:bg-slate-900/45 backdrop-blur-[2px] border-b"
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex items-center gap-1 min-w-0">
                         {role === 'cocinero' ? (
-                          <ChefHat className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                          <ChefHat className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                         ) : (
-                          <UtensilsCrossed className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400 shrink-0" />
+                          <UtensilsCrossed className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-orange-600 dark:text-orange-400 shrink-0" />
                         )}
-                        <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 truncate">
+                        <span className="text-[9.5px] sm:text-[11px] font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 truncate">
                           {label}
                         </span>
                       </div>
 
                       <span
                         className={[
-                          'text-[10px] font-extrabold px-1.5 py-0.5 rounded-full leading-none',
+                          'text-[9.5px] sm:text-[10px] font-extrabold px-1.5 py-0.5 rounded-full leading-none',
                           role === 'cocinero'
                             ? 'bg-blue-100/90 text-blue-700 dark:bg-blue-950/90 dark:text-blue-300'
                             : 'bg-orange-100/90 text-orange-700 dark:bg-orange-950/90 dark:text-orange-300',
@@ -1349,8 +1118,7 @@ export const ReparticionCocinerosView: React.FC = () => {
                       </span>
                     </div>
 
-                    {/* Contenedor auto-ordenado en filas limpias */}
-                    <div className="flex-1 min-h-[76px] sm:min-h-[96px] lg:min-h-[112px] p-2.5 sm:p-3 flex flex-wrap items-start content-start gap-1.5 sm:gap-2">
+                    <div className="flex-1 min-h-[68px] sm:min-h-[92px] lg:min-h-[112px] p-1.5 sm:p-3 flex flex-wrap items-start content-start gap-1 sm:gap-2">
                       {items.length === 0 ? (
                         <div className="w-full flex items-center justify-center py-2 pointer-events-none">
                           <span
@@ -1360,15 +1128,13 @@ export const ReparticionCocinerosView: React.FC = () => {
                                 : hexToRgba(localColor, 0.35),
                             }}
                             className={[
-                              'inline-flex items-center justify-center px-3.5 py-1.5 rounded-full border-2 border-dashed text-[11px] font-bold transition-transform bg-white/45 dark:bg-slate-900/35',
+                              'inline-flex items-center justify-center px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-full border-2 border-dashed text-[10px] sm:text-[11px] font-bold transition-transform bg-white/45 dark:bg-slate-900/35 text-center',
                               isHovered
                                 ? 'scale-105 text-slate-900 dark:text-white'
                                 : 'text-slate-500/85 dark:text-slate-400/85',
                             ].join(' ')}
                           >
-                            {isSelectableTarget
-                              ? `Toca para asignar a ${label.toLowerCase()}`
-                              : `Arrastra ${label.toLowerCase()} aquí`}
+                            {isSelectableTarget ? 'Toca aquí' : label}
                           </span>
                         </div>
                       ) : (
@@ -1410,20 +1176,20 @@ export const ReparticionCocinerosView: React.FC = () => {
                       backgroundImage: headerDiffusedBg,
                       borderBottomColor: hexToRgba(localColor, 0.25),
                     }}
-                    className="flex items-center justify-between px-3 sm:px-3.5 py-2 border-b gap-2"
+                    className="flex items-center justify-between px-2 sm:px-3.5 py-1.5 sm:py-2 border-b gap-1"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                       <span
-                        className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full shrink-0 shadow-xs"
+                        className="w-2 h-2 sm:w-3 sm:h-3 rounded-full shrink-0 shadow-xs"
                         style={{ backgroundColor: localColor }}
                       />
-                      <h3 className="text-xs sm:text-sm font-black tracking-wide text-slate-900 dark:text-white truncate">
+                      <h3 className="text-[10.5px] sm:text-sm font-black tracking-tight sm:tracking-wide text-slate-900 dark:text-white truncate">
                         {local.name}
                       </h3>
                     </div>
 
                     <span
-                      className="text-[11px] font-extrabold px-2 py-0.5 rounded-full shrink-0 bg-white/85 dark:bg-slate-950/75 shadow-2xs"
+                      className="text-[10px] sm:text-[11px] font-extrabold px-1.5 sm:px-2 py-0.5 rounded-full shrink-0 bg-white/85 dark:bg-slate-950/75 shadow-2xs"
                       style={{ color: isDarkMode ? localColor : darkenHex(localColor, 0.22) }}
                     >
                       {cookItems.length + waiterItems.length}
@@ -1439,7 +1205,7 @@ export const ReparticionCocinerosView: React.FC = () => {
         </section>
       </main>
 
-      {/* Barra flotante inferior Mobile-First (asignar con 1 toque sin tener que arrastrar lejos) */}
+      {/* Barra flotante inferior para asignar con un toque */}
       {selectedMember && (
         <div className="fixed bottom-3 inset-x-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-full sm:max-w-xl z-40 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-2 border-blue-500 shadow-2xl p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
