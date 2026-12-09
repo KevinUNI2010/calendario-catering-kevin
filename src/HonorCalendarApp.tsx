@@ -44,6 +44,7 @@ import { HonorDayDetailsModal } from './honor-components/HonorDayDetailsModal';
 import { ScanFichaQuickModal } from './components/ScanFichaQuickModal';
 import { buildScannedEventDraft } from './utils/scanFichaClient';
 import { RagFloatingButton } from './components/rag/RagFloatingButton';
+import { ReparticionFloatingButton } from './components/reparticion/ReparticionFloatingButton';
 import { RagChatModal } from './components/rag/RagChatModal';
 import { SyncStatusBanner, SyncState } from './components/SyncStatusBanner';
 import { 
@@ -884,9 +885,11 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
         />
       )}
 
-      {/* Asistente Inteligente Kevin AI (RAG) - Solo Administradores */}
+      {/* Botones flotantes - Solo Administradores */}
       {session.role === 'admin' && (
         <>
+          <ReparticionFloatingButton isHidden={isRagChatOpen} />
+
           <RagFloatingButton
             isOpen={isRagChatOpen}
             onClick={() => setIsRagChatOpen(true)}
