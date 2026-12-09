@@ -203,7 +203,7 @@ const StaffPill: React.FC<StaffPillProps> = ({
       }}
       className={[
         'inline-flex items-center justify-center gap-1 rounded-full border-[1.5px]',
-        'h-7 sm:h-8 max-w-full select-none',
+        'h-6 sm:h-8 max-w-full select-none',
         member.photoUrl ? 'pl-0.5 pr-2 sm:pl-1 sm:pr-2.5' : 'px-2.5 sm:px-3',
         'transition-transform duration-150 ease-out',
         isFloating
@@ -220,11 +220,11 @@ const StaffPill: React.FC<StaffPillProps> = ({
           src={member.photoUrl}
           alt={member.name}
           draggable={false}
-          className="w-6 h-6 rounded-full object-cover shrink-0 pointer-events-none border border-white/60"
+          className="w-4.5 h-4.5 sm:w-6 sm:h-6 rounded-full object-cover shrink-0 pointer-events-none border border-white/60"
         />
       )}
 
-      <span className="text-[12px] sm:text-[13px] font-bold leading-none whitespace-nowrap truncate">
+      <span className="text-[11px] sm:text-[13px] font-bold leading-none whitespace-nowrap truncate">
         {member.name}
       </span>
     </div>
@@ -899,7 +899,7 @@ export const ReparticionCocinerosView: React.FC = () => {
       {/* Contenido principal */}
       <main
         className={[
-          'flex-1 max-w-7xl w-full mx-auto px-1.5 sm:px-5 py-2 sm:py-3 flex flex-col gap-2 sm:gap-3',
+          'flex-1 max-w-7xl w-full mx-auto px-1.5 sm:px-5 py-1.5 sm:py-3 flex flex-col gap-2 sm:gap-3',
           selectedMember ? 'pb-48 sm:pb-36' : 'pb-6',
         ].join(' ')}
       >
@@ -925,7 +925,7 @@ export const ReparticionCocinerosView: React.FC = () => {
                 }}
                 onClick={() => handleUnassignedPoolClick(pool.role)}
                 className={[
-                  'rounded-xl sm:rounded-2xl border-2 p-1.5 sm:p-2.5 transition-all duration-150 flex flex-col',
+                  'rounded-xl sm:rounded-2xl border-2 py-1 px-1.5 sm:p-2.5 transition-all duration-150 flex flex-col',
                   isPoolHovered
                     ? pool.activeRing
                     : 'border-dashed border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-slate-900/90',
@@ -1101,7 +1101,7 @@ export const ReparticionCocinerosView: React.FC = () => {
                       </span>
                     </div>
 
-                    <div className="flex-1 min-h-[56px] sm:min-h-[78px] lg:min-h-[96px] p-1 sm:p-2 flex flex-wrap items-start content-start gap-1 sm:gap-1.5">
+                    <div className="flex-1 min-h-[52px] sm:min-h-[78px] lg:min-h-[96px] py-0.5 px-1 sm:p-2 flex flex-wrap items-start content-start gap-1 sm:gap-1.5">
                       {items.length === 0 ? (
                         <div className="w-full flex items-center justify-center py-2 pointer-events-none">
                           <span
