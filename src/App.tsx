@@ -23,6 +23,7 @@ const PinLogin = lazy(() => import('./components/PinLogin').then(m => ({ default
 const AdminLogin = lazy(() => import('./components/AdminLogin').then(m => ({ default: m.AdminLogin })));
 const ModernEventCardLab = lazy(() => import('./components/modern-cards/ModernEventCardLab').then(m => ({ default: m.ModernEventCardLab })));
 const FichasCocinaPublicView = lazy(() => import('./components/FichasCocinaPublicView').then(m => ({ default: m.FichasCocinaPublicView })));
+const ReparticionCocinerosView = lazy(() => import('./components/ReparticionCocinerosView').then(m => ({ default: m.ReparticionCocinerosView })));
 
 const PIN_AUDIT_SESSION_KEY = 'calendario_pin_audit_logged';
 const PIN_RESUME_AUDIT_THRESHOLD_MS = 15 * 60 * 1000; // 15 min fuera => auditar nuevo ingreso al retomar PWA/pestaña
@@ -58,6 +59,7 @@ export default function App() {
 
   useEffect(() => {
     let isMounted = true;
+    let authSubscription: { unsubscribe: () => void } | null = null;
 
     const initSession = async () => {
       // 1. Validar sesión PIN firmada (Viewer, Dueño, Cocinero, Mozo) contra servidor y regla de 30 días
@@ -133,7 +135,8 @@ export default function App() {
         }
 
         // Listen for auth changes (Login/Logout)
-        supabase.auth.onAuthStateChange(async (event, currentSession) => {
+        const { data: authListener } = supabase.auth.onAuthStateChange(async (event, currentSession) => {
+          if (!isMounted) return;
           if (event === 'SIGNED_IN' && currentSession?.user) {
             const email = currentSession.user.email;
             if (email) {
@@ -142,6 +145,8 @@ export default function App() {
                 .select('email')
                 .ilike('email', email)
                 .maybeSingle();
+
+              if (!isMounted) return;
                 
               if (adminError) {
                 console.error('Error verifying admin on sign in:', adminError);
@@ -161,9 +166,9 @@ export default function App() {
                     });
                   });
                 }
-                // Only navigate if we are not already on an admin-allowed route
+                // Solo redirigir desde la raíz pública ('/'), nunca expulsar de rutas independientes (/reparticion, /fichas, etc.)
                 const currentPath = window.location.pathname;
-                if (currentPath !== '/calendario-honor' && currentPath !== '/admin') {
+                if (currentPath === '/') {
                   navigate('/admin');
                 }
               } else {
@@ -184,6 +189,7 @@ export default function App() {
             setSession((prev) => prev?.role === 'admin' ? null : prev);
           }
         });
+        authSubscription = authListener.subscription;
       }
       
       if (isMounted) {
@@ -194,6 +200,7 @@ export default function App() {
     initSession();
     return () => {
       isMounted = false;
+      authSubscription?.unsubscribe();
     };
   }, [navigate]);
 
@@ -433,6 +440,18 @@ export default function App() {
           <Route path="/fichas-cocina" element={<FichasCocinaPublicView />} />
           <Route path="/fichas" element={<FichasCocinaPublicView />} />
           <Route path="/laboratorio-cards" element={<ModernEventCardLab />} />
+          <Route
+            path="/reparticion"
+            element={
+              session && session.role === 'admin' ? (
+                <ReparticionCocinerosView />
+              ) : session && ['viewer', 'dueño', 'cocinero', 'mozo'].includes(session.role) ? (
+                <Navigate to="/" replace />
+              ) : (
+                <AdminLogin redirectPath="/reparticion" />
+              )
+            }
+          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>

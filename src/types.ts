@@ -197,3 +197,30 @@ export interface LoginAuditLog {
   ip_address?: string | null;
   created_at: string;
 }
+
+export type StaffRole = 'cocinero' | 'mozo';
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: StaffRole;
+  phone?: string;
+  photoUrl?: string;
+  notes?: string;
+  isActive: boolean;
+  extraData?: Record<string, string>;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface StaffAssignment {
+  id?: string;
+  workDate: string; // YYYY-MM-DD
+  staffId: string;
+  localId: string;
+  assignedRole: StaffRole;
+  x: number;
+  y: number;
+  notes?: string;
+  updatedAt?: string;
+}

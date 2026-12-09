@@ -3,7 +3,11 @@ import { Shield, Loader2 } from 'lucide-react';
 import { getSupabase } from '../lib/supabase';
 import toast from 'react-hot-toast';
 
-export const AdminLogin: React.FC = () => {
+interface AdminLoginProps {
+  redirectPath?: string;
+}
+
+export const AdminLogin: React.FC<AdminLoginProps> = ({ redirectPath = '/admin' }) => {
   const [isLoading, setIsLoading] = useState(false);
 
   const handleGoogleLogin = async () => {
@@ -15,10 +19,11 @@ export const AdminLogin: React.FC = () => {
 
     try {
       setIsLoading(true);
+      const safePath = redirectPath.startsWith('/') ? redirectPath : '/admin';
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: window.location.origin + '/admin',
+          redirectTo: window.location.origin + safePath,
         },
       });
 
