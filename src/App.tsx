@@ -274,12 +274,26 @@ export default function App() {
       supabase: NonNullable<ReturnType<typeof getSupabase>>,
       redirectFromRoot: boolean
     ): Promise<'authorized' | 'unauthorized' | 'network_error' | 'none'> => {
-      const bounded = await getSupabaseSessionBounded(supabase, 2500);
+      const storedEmail = getStoredSupabaseAuthEmail();
+      const hasCachedAdmin = Boolean(storedEmail && isVerifiedAdminCached(storedEmail));
+      const initialTimeoutMs =
+        hasCachedAdmin ? 2500 : storedEmail || hasOAuthCallbackInUrl() ? 5500 : 2500;
+
+      const bounded = await getSupabaseSessionBounded(supabase, initialTimeoutMs);
       if (!isMounted) return 'none';
 
       let supaSession = bounded.session;
       let getSessionError = bounded.error;
-      const storedEmail = getStoredSupabaseAuthEmail();
+
+      // Si otro tab completó la rotación durante el arranque (AuthRefreshDiscardedError), releer almacenamiento
+      if (!supaSession && getSessionError?.name === 'AuthRefreshDiscardedError') {
+        const reread = await getSupabaseSessionBounded(supabase, 2000);
+        if (!isMounted) return 'none';
+        if (!reread.timedOut) {
+          supaSession = reread.session;
+          getSessionError = reread.error;
+        }
+      }
 
       // Si getSession quedó en backoff de red interno (hasta 30s), no bloquear el arranque:
       // restaurar provisionalmente si existe respaldo verificado y completar la validación cuando termine en segundo plano.
@@ -364,13 +378,13 @@ export default function App() {
       const preferAdminFirst =
         isAdminRoutePath(window.location.pathname) ||
         hasOAuthCallbackInUrl() ||
-        (window.location.pathname === '/' && lastPortal === 'admin' && hasStoredAdminSession);
+        (window.location.pathname === '/' && hasStoredAdminSession && lastPortal !== 'pin');
 
       if (preferAdminFirst && supabase) {
         const redirectFromRoot = window.location.pathname === '/';
         const adminResult = await tryRestoreGoogleAdmin(supabase, redirectFromRoot);
         if (!isMounted) return;
-        if (adminResult !== 'authorized' && window.location.pathname !== '/admin' && !hasOAuthCallbackInUrl()) {
+        if (adminResult !== 'authorized' && !isAdminRoutePath(window.location.pathname) && !hasOAuthCallbackInUrl()) {
           await tryRestorePinSession();
         }
       } else {

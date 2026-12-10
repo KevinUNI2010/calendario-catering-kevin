@@ -21,17 +21,66 @@ function getSupabaseAuthStorageKey(): string | null {
   }
 }
 
+const AUTH_DISPOSABLE_CACHE_KEYS = [
+  'calendario_audit_logs_cache_v1',
+  'calendario_latest_logins_cache_v1',
+  'calendario_access_clients_cache_v1',
+  'calendario_access_admins_cache_v1',
+  'calendario_cached_events',
+  'calendario_cached_menu_options',
+  'reparticion_staff_cache_v1',
+  'reparticion_assignments_cache_v1',
+];
+
+function createResilientAuthStorage() {
+  if (typeof window === 'undefined') return undefined;
+  return {
+    getItem(key: string): string | null {
+      try {
+        return window.localStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    },
+    setItem(key: string, value: string): void {
+      try {
+        window.localStorage.setItem(key, value);
+      } catch {
+        // Liberar cachés descartables si el almacenamiento alcanzó su límite (QuotaExceededError)
+        // para garantizar que el refresh_token rotado de Supabase nunca falle al guardarse.
+        for (const disposableKey of AUTH_DISPOSABLE_CACHE_KEYS) {
+          try {
+            window.localStorage.removeItem(disposableKey);
+          } catch {}
+        }
+        try {
+          window.localStorage.setItem(key, value);
+        } catch (retryErr) {
+          console.warn('No se pudo persistir la sesión en localStorage:', retryErr);
+        }
+      }
+    },
+    removeItem(key: string): void {
+      try {
+        window.localStorage.removeItem(key);
+      } catch {}
+    },
+  };
+}
+
 export function getSupabase(): SupabaseClient | null {
   if (client) return client;
   if (supabaseUrl && supabaseAnonKey && supabaseUrl.startsWith('http')) {
     try {
       const storageKey = getSupabaseAuthStorageKey();
+      const authStorage = createResilientAuthStorage();
       client = createClient(supabaseUrl, supabaseAnonKey, {
         auth: {
           persistSession: true,
           autoRefreshToken: true,
           detectSessionInUrl: true,
           ...(storageKey ? { storageKey } : {}),
+          ...(authStorage ? { storage: authStorage } : {}),
         },
       });
     } catch (e) {
@@ -840,8 +889,18 @@ export function isRetryableSupabaseAuthError(error: any): boolean {
   const name = String(error?.name || '');
   const status = Number(error?.status);
   const msg = String(error?.message || '');
-  if (name === 'AuthRetryableFetchError' || status === 0) return true;
-  if (status >= 400 && status < 500 && status !== 408 && status !== 429) return false;
+  if (
+    name === 'AuthRetryableFetchError' ||
+    name === 'AuthRefreshDiscardedError' ||
+    name === 'AuthUnknownError' ||
+    status === 0 ||
+    status >= 500 ||
+    status === 408 ||
+    status === 429
+  ) {
+    return true;
+  }
+  if (status >= 400 && status < 500) return false;
   return /fetch|network|timeout|abort|load failed|connection|failed to fetch/i.test(msg);
 }
 
@@ -906,62 +965,126 @@ export async function verifySupabaseAdminEmail(
 ): Promise<AdminVerificationOutcome> {
   const allowCache = options?.allowOfflineCache !== false;
 
-  if (isDeviceOffline()) {
-    if (allowCache && isVerifiedAdminCached(email)) {
-      return { status: 'authorized', email, fromCache: true };
+  const fallbackFromCacheOrNetworkError = (targetEmail: string): AdminVerificationOutcome => {
+    if (allowCache && isVerifiedAdminCached(targetEmail)) {
+      return { status: 'authorized', email: targetEmail, fromCache: true };
     }
-    return { status: 'network_error', email };
+    return { status: 'network_error', email: targetEmail };
+  };
+
+  if (isDeviceOffline()) {
+    return fallbackFromCacheOrNetworkError(email);
+  }
+
+  // 1. Asegurar que existe un access_token de usuario vigente antes de consultar admin_emails.
+  //    Si supabase-js no obtiene token, PostgREST usaría la anon key y RLS devolvería [] (HTTP 200) sin error.
+  let activeAccessToken: string | null = null;
+  let effectiveEmail = email;
+  try {
+    const { data: { session }, error: sessErr } = await supabase.auth.getSession();
+    const expiresAtMs = session?.expires_at ? session.expires_at * 1000 : 0;
+    if (session?.access_token && expiresAtMs > Date.now() + 10_000) {
+      activeAccessToken = session.access_token;
+      effectiveEmail = session.user?.email || email;
+    } else if (!sessErr || isRetryableSupabaseAuthError(sessErr)) {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      if (refreshed?.session?.access_token) {
+        activeAccessToken = refreshed.session.access_token;
+        effectiveEmail = refreshed.session.user?.email || email;
+      } else if (session?.access_token) {
+        activeAccessToken = session.access_token;
+        effectiveEmail = session.user?.email || email;
+      }
+    }
+  } catch {
+    // Continuar hacia fallback de caché o error temporal
+  }
+
+  if (!activeAccessToken) {
+    return fallbackFromCacheOrNetworkError(effectiveEmail);
   }
 
   const { data: adminData, error: adminError } = await supabase
     .from('admin_emails')
     .select('email')
-    .ilike('email', email)
-    .maybeSingle();
-
-  if (!adminError) {
-    if (adminData) {
-      writeVerifiedAdminCache(email);
-      return { status: 'authorized', email };
-    }
-    clearVerifiedAdminCache();
-    return { status: 'unauthorized', email };
-  }
-
-  console.warn('Error inicial verificando admin_emails, reintentando:', adminError);
-  let effectiveEmail = email;
-
-  if (isJwtOrAuthRejection(adminError)) {
-    try {
-      const { data: refreshed } = await supabase.auth.refreshSession();
-      if (refreshed?.session?.user?.email) {
-        effectiveEmail = refreshed.session.user.email;
-      }
-    } catch {
-      // Continuar al reintento directo si el refresco falló transitoriamente
-    }
-  } else {
-    await new Promise((resolve) => globalThis.setTimeout(resolve, 350));
-  }
-
-  const { data: retryData, error: retryError } = await supabase
-    .from('admin_emails')
-    .select('email')
     .ilike('email', effectiveEmail)
     .maybeSingle();
 
-  if (!retryError) {
-    if (retryData) {
-      writeVerifiedAdminCache(effectiveEmail);
-      return { status: 'authorized', email: effectiveEmail };
+  let finalData = adminData;
+  let finalError = adminError;
+
+  if (finalError) {
+    console.warn('Error inicial verificando admin_emails, reintentando:', finalError);
+    if (isJwtOrAuthRejection(finalError)) {
+      try {
+        const { data: refreshed } = await supabase.auth.refreshSession();
+        if (refreshed?.session?.access_token) {
+          activeAccessToken = refreshed.session.access_token;
+          effectiveEmail = refreshed.session.user?.email || effectiveEmail;
+        }
+      } catch {
+        // Ignorar fallo transitorio de refresco
+      }
+    } else {
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 350));
     }
-    clearVerifiedAdminCache();
-    return { status: 'unauthorized', email: effectiveEmail };
+
+    const retryRes = await supabase
+      .from('admin_emails')
+      .select('email')
+      .ilike('email', effectiveEmail)
+      .maybeSingle();
+    finalData = retryRes.data;
+    finalError = retryRes.error;
   }
 
-  console.warn('Error temporal verificando admin_emails (se conserva sesión Supabase):', retryError);
-  if (allowCache && isVerifiedAdminCached(effectiveEmail)) {
-    return { status: 'authorized', email: effectiveEmail, fromCache: true };
+  if (finalError) {
+    console.warn('Error temporal verificando admin_emails (se conserva sesión Supabase):', finalError);
+    return fallbackFromCacheOrNetworkError(effectiveEmail);
   }
-  return { status: 'network_error', email: effectiveEmail };
+
+  if (finalData) {
+    writeVerifiedAdminCache(effectiveEmail);
+    return { status: 'authorized', email: effectiveEmail };
+  }
+
+  // 2. Antes de aceptar "no está en admin_emails" (HTTP 200 con null), confirmar que la consulta no cayó a anon.
+  try {
+    const { data: { session: postSession } } = await supabase.auth.getSession();
+    const tokenToVerify = postSession?.access_token || activeAccessToken;
+    if (!tokenToVerify) {
+      return fallbackFromCacheOrNetworkError(effectiveEmail);
+    }
+
+    const { data: userCheck, error: userErr } = await supabase.auth.getUser(tokenToVerify);
+    if (userErr || !userCheck?.user?.email) {
+      // JWT inválido o error de red durante getUser(): intentar refrescar una vez antes de rendirse
+      if (userErr && isJwtOrAuthRejection(userErr)) {
+        const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: { session: null } }));
+        if (refreshed?.session?.access_token) {
+          const emailAfterRefresh = refreshed.session.user?.email || effectiveEmail;
+          const recheck = await supabase
+            .from('admin_emails')
+            .select('email')
+            .ilike('email', emailAfterRefresh)
+            .maybeSingle();
+          if (!recheck.error && recheck.data) {
+            writeVerifiedAdminCache(emailAfterRefresh);
+            return { status: 'authorized', email: emailAfterRefresh };
+          }
+          if (!recheck.error && !recheck.data) {
+            clearVerifiedAdminCache();
+            return { status: 'unauthorized', email: emailAfterRefresh };
+          }
+        }
+      }
+      return fallbackFromCacheOrNetworkError(effectiveEmail);
+    }
+
+    // Confirmado: el usuario tiene un JWT válido autenticado y NO figura en admin_emails
+    clearVerifiedAdminCache();
+    return { status: 'unauthorized', email: userCheck.user.email };
+  } catch {
+    return fallbackFromCacheOrNetworkError(effectiveEmail);
+  }
 }

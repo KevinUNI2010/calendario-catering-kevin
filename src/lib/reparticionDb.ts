@@ -249,11 +249,12 @@ export async function checkAdminSupabaseSession(): Promise<{
   const sb = getSupabase();
   if (!sb || !isSupabaseConfigured()) return { isAdmin: false };
   try {
-    const bounded = await getSupabaseSessionBounded(sb, 2500);
+    const storedEmail = getStoredSupabaseAuthEmail();
+    const timeoutMs = storedEmail && !isVerifiedAdminCached(storedEmail) ? 4500 : 2500;
+    const bounded = await getSupabaseSessionBounded(sb, timeoutMs);
     const email = bounded.session?.user?.email;
     if (!email) {
       if (bounded.timedOut || (bounded.error && isRetryableSupabaseAuthError(bounded.error))) {
-        const storedEmail = getStoredSupabaseAuthEmail();
         if (storedEmail && isVerifiedAdminCached(storedEmail)) {
           return { isAdmin: true, email: storedEmail };
         }
