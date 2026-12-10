@@ -2,7 +2,18 @@ import React, { useState, useEffect, useRef, useCallback, Suspense, lazy } from 
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { UserSession } from './types';
-import { getSupabase } from './lib/supabase';
+import {
+  clearVerifiedAdminCache,
+  getStoredSupabaseAuthEmail,
+  getSupabase,
+  getSupabaseSessionBounded,
+  isRetryableSupabaseAuthError,
+  isVerifiedAdminCached,
+  readLastPortal,
+  verifySupabaseAdminEmail,
+  writeLastPortal,
+  writeVerifiedAdminCache,
+} from './lib/supabase';
 import toast from 'react-hot-toast';
 import {
   clearPinSession,
@@ -40,55 +51,6 @@ function hasOAuthCallbackInUrl(): boolean {
     window.location.hash.includes('refresh_token=') ||
     new URLSearchParams(window.location.search).has('code')
   );
-}
-
-type AdminVerificationOutcome =
-  | { status: 'authorized'; email: string }
-  | { status: 'unauthorized'; email: string }
-  | { status: 'network_error'; email: string };
-
-async function verifyAdminEmailWithRetry(
-  supabase: NonNullable<ReturnType<typeof getSupabase>>,
-  email: string
-): Promise<AdminVerificationOutcome> {
-  const { data: adminData, error: adminError } = await supabase
-    .from('admin_emails')
-    .select('email')
-    .ilike('email', email)
-    .maybeSingle();
-
-  if (!adminError) {
-    return { status: adminData ? 'authorized' : 'unauthorized', email };
-  }
-
-  console.warn('Error inicial verificando admin, reintentando tras refrescar sesión:', adminError);
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return { status: 'network_error', email };
-  }
-
-  await new Promise((resolve) => globalThis.setTimeout(resolve, 350));
-  let effectiveEmail = email;
-  try {
-    const { data: refreshed } = await supabase.auth.refreshSession();
-    if (refreshed?.session?.user?.email) {
-      effectiveEmail = refreshed.session.user.email;
-    }
-  } catch {
-    // Reintentar con la sesión actual si el refresco falló transitoriamente
-  }
-
-  const { data: retryData, error: retryError } = await supabase
-    .from('admin_emails')
-    .select('email')
-    .ilike('email', effectiveEmail)
-    .maybeSingle();
-
-  if (!retryError) {
-    return { status: retryData ? 'authorized' : 'unauthorized', email: effectiveEmail };
-  }
-
-  console.warn('Error temporal verificando admin_emails (se conserva sesión Supabase):', retryError);
-  return { status: 'network_error', email: effectiveEmail };
 }
 
 function isAuditSessionDue(storageKey: string, thresholdMs: number, now = Date.now()): boolean {
@@ -184,15 +146,19 @@ export default function App() {
 
       inFlightAdminEmail = normalizedEmail;
       inFlightAdminPromise = (async () => {
-        const outcome = await verifyAdminEmailWithRetry(supabase, email);
+        const outcome = await verifySupabaseAdminEmail(supabase, email);
         if (!isMounted) return 'none';
 
         if (outcome.status === 'authorized') {
-          pendingAdminRetryRef.current = false;
-          lastAdminVerifiedAt = Date.now();
+          pendingAdminRetryRef.current = Boolean(outcome.fromCache);
+          if (!outcome.fromCache) {
+            lastAdminVerifiedAt = Date.now();
+            writeVerifiedAdminCache(outcome.email);
+            recordAdminAuditOnce(outcome.email);
+          }
+          writeLastPortal('admin');
           sessionRef.current = { role: 'admin', name: outcome.email };
           setSession({ role: 'admin', name: outcome.email });
-          recordAdminAuditOnce(outcome.email);
 
           // Solo redirigir desde la raíz pública ('/'), nunca expulsar de rutas independientes (/reparticion, /admin, etc.)
           if (options?.redirectFromRoot !== false && window.location.pathname === '/') {
@@ -204,8 +170,13 @@ export default function App() {
         if (outcome.status === 'unauthorized') {
           // Confirmado sin error de red: el correo realmente NO está en admin_emails
           pendingAdminRetryRef.current = false;
+          clearVerifiedAdminCache();
+          if (readLastPortal() === 'admin') {
+            writeLastPortal(null);
+          }
           await supabase.auth.signOut();
           if (!isMounted) return 'unauthorized';
+          sessionRef.current = null;
           setSession((prev) => (prev?.role === 'admin' ? null : prev));
           toast.error('Acceso denegado. Tu correo no está en la Lista Blanca.');
           import('./lib/supabase').then(({ logLoginAttempt }) => {
@@ -222,6 +193,7 @@ export default function App() {
 
         // Error de red/temporal: NUNCA cerrar la sesión de Google (signOut) ni borrar tokens
         if (sessionRef.current?.role === 'admin' && sessionRef.current.name?.toLowerCase() === normalizedEmail) {
+          pendingAdminRetryRef.current = true;
           return 'network_error';
         }
         pendingAdminRetryRef.current = true;
@@ -269,27 +241,82 @@ export default function App() {
       return false;
     };
 
+    const restoreProvisionalOfflineAdmin = (
+      email: string,
+      redirectFromRoot: boolean
+    ): boolean => {
+      if (!isVerifiedAdminCached(email)) return false;
+      pendingAdminRetryRef.current = true;
+      writeLastPortal('admin');
+      sessionRef.current = { role: 'admin', name: email };
+      setSession({ role: 'admin', name: email });
+      if (redirectFromRoot && window.location.pathname === '/') {
+        navigateRef.current('/admin', { replace: true });
+      }
+      return true;
+    };
+
+    const handleInvalidatedAdminSession = (wasServerRejected: boolean): 'unauthorized' | 'none' => {
+      clearVerifiedAdminCache();
+      if (readLastPortal() === 'admin') {
+        writeLastPortal(null);
+      }
+      if (sessionRef.current?.role === 'admin') {
+        pendingAdminRetryRef.current = false;
+        sessionRef.current = null;
+        setSession(null);
+        toast.error('Tu sesión de Google expiró. Inicia sesión nuevamente.');
+      }
+      return wasServerRejected ? 'unauthorized' : 'none';
+    };
+
     const tryRestoreGoogleAdmin = async (
       supabase: NonNullable<ReturnType<typeof getSupabase>>,
       redirectFromRoot: boolean
     ): Promise<'authorized' | 'unauthorized' | 'network_error' | 'none'> => {
-      let { data: { session: supaSession }, error: getSessionError } = await supabase.auth.getSession();
+      const bounded = await getSupabaseSessionBounded(supabase, 2500);
+      if (!isMounted) return 'none';
 
-      // Si el token venció estando cerrada la app y el refresco inicial falló transitoriamente al despertar el dispositivo,
-      // esperar brevemente y reintentar una vez antes de asumir que no hay sesión.
-      if (!supaSession && getSessionError) {
-        await new Promise((resolve) => globalThis.setTimeout(resolve, 450));
-        if (!isMounted) return 'none';
-        try {
-          const refreshed = await supabase.auth.refreshSession();
-          supaSession = refreshed.data.session;
-        } catch {
-          // Intentar lectura final de almacenamiento Supabase
+      let supaSession = bounded.session;
+      let getSessionError = bounded.error;
+      const storedEmail = getStoredSupabaseAuthEmail();
+
+      // Si getSession quedó en backoff de red interno (hasta 30s), no bloquear el arranque:
+      // restaurar provisionalmente si existe respaldo verificado y completar la validación cuando termine en segundo plano.
+      if (bounded.timedOut) {
+        bounded.settledPromise.then(({ data, error }) => {
+          if (!isMounted) return;
+          if (data?.session?.user?.email) {
+            verifyAndApplyGoogleAdmin(supabase, data.session.user.email, {
+              redirectFromRoot: false,
+              forceRecheck: true,
+            });
+            return;
+          }
+          const latestStoredEmail = getStoredSupabaseAuthEmail();
+          if ((error && !isRetryableSupabaseAuthError(error)) || (!error && !latestStoredEmail)) {
+            handleInvalidatedAdminSession(Boolean(error));
+          } else {
+            pendingAdminRetryRef.current = true;
+          }
+        }).catch(() => {});
+
+        if (storedEmail && restoreProvisionalOfflineAdmin(storedEmail, redirectFromRoot)) {
+          return 'authorized';
         }
-        if (!supaSession) {
-          const retryGet = await supabase.auth.getSession();
-          supaSession = retryGet.data.session;
-          getSessionError = retryGet.error;
+        pendingAdminRetryRef.current = true;
+        return 'network_error';
+      }
+
+      // Si hubo error de red rápido (sin timeout) y aún existe respaldo local, esperar brevemente y reintentar una vez.
+      if (!supaSession && getSessionError && isRetryableSupabaseAuthError(getSessionError) && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        await new Promise((resolve) => globalThis.setTimeout(resolve, 350));
+        if (!isMounted) return 'none';
+        const retryBounded = await getSupabaseSessionBounded(supabase, 2000);
+        if (!isMounted) return 'none';
+        if (!retryBounded.timedOut) {
+          supaSession = retryBounded.session;
+          getSessionError = retryBounded.error;
         }
       }
 
@@ -302,11 +329,23 @@ export default function App() {
         });
       }
 
-      if (getSessionError) {
+      const freshStoredEmail = getStoredSupabaseAuthEmail();
+      if (getSessionError && isRetryableSupabaseAuthError(getSessionError)) {
+        if (freshStoredEmail && restoreProvisionalOfflineAdmin(freshStoredEmail, redirectFromRoot)) {
+          return 'authorized';
+        }
         pendingAdminRetryRef.current = true;
         return 'network_error';
       }
 
+      // Si había sesión provisional y al volver internet el servidor confirmó que el refresh token murió
+      if (getSessionError || !freshStoredEmail) {
+        return handleInvalidatedAdminSession(Boolean(getSessionError));
+      }
+
+      if (restoreProvisionalOfflineAdmin(freshStoredEmail, redirectFromRoot)) {
+        return 'authorized';
+      }
       return 'none';
     };
 
@@ -320,13 +359,18 @@ export default function App() {
 
     const initSession = async () => {
       const supabase = getSupabase();
+      const lastPortal = readLastPortal();
+      const hasStoredAdminSession = Boolean(getStoredSupabaseAuthEmail());
       const preferAdminFirst =
-        isAdminRoutePath(window.location.pathname) || hasOAuthCallbackInUrl();
+        isAdminRoutePath(window.location.pathname) ||
+        hasOAuthCallbackInUrl() ||
+        (window.location.pathname === '/' && lastPortal === 'admin' && hasStoredAdminSession);
 
       if (preferAdminFirst && supabase) {
-        const adminResult = await tryRestoreGoogleAdmin(supabase, false);
+        const redirectFromRoot = window.location.pathname === '/';
+        const adminResult = await tryRestoreGoogleAdmin(supabase, redirectFromRoot);
         if (!isMounted) return;
-        if (adminResult !== 'authorized') {
+        if (adminResult !== 'authorized' && window.location.pathname !== '/admin' && !hasOAuthCallbackInUrl()) {
           await tryRestorePinSession();
         }
       } else {
@@ -365,9 +409,10 @@ export default function App() {
               return;
             }
 
-            // En TOKEN_REFRESHED, si ya estamos autenticados como este admin en memoria, no reconsultar cada hora
+            // En TOKEN_REFRESHED, si ya estamos autenticados y verificados en línea como este admin, no reconsultar cada hora
             if (
               event === 'TOKEN_REFRESHED' &&
+              !pendingAdminRetryRef.current &&
               sessionRef.current?.role === 'admin' &&
               sessionRef.current.name?.toLowerCase() === currentSession.user.email.toLowerCase()
             ) {
@@ -380,13 +425,20 @@ export default function App() {
           } else if (event === 'SIGNED_OUT') {
             pendingAdminRetryRef.current = false;
             lastAdminVerifiedAt = 0;
-            setSession((prev) => (prev?.role === 'admin' ? null : prev));
+            clearVerifiedAdminCache();
+            if (readLastPortal() === 'admin') {
+              writeLastPortal(null);
+            }
+            if (sessionRef.current?.role === 'admin') {
+              sessionRef.current = null;
+              setSession(null);
+            }
           }
         });
         authSubscription = authListener.subscription;
       }
 
-      if (pendingAdminRetryRef.current && !sessionRef.current) {
+      if (pendingAdminRetryRef.current) {
         retryTimerId = window.setTimeout(() => {
           retryPendingAdminIfNeeded();
         }, 2000);
@@ -582,6 +634,7 @@ export default function App() {
     lastActivityTouchRef.current = now;
     offlineFallbackPendingVerifyRef.current = false;
     saveSignedPinSession(newSession.sessionToken, now);
+    writeLastPortal('pin');
     sessionRef.current = newSession;
     setSession(newSession);
     navigate('/');
@@ -597,6 +650,8 @@ export default function App() {
     } catch {}
     offlineFallbackPendingVerifyRef.current = false;
     pendingAdminRetryRef.current = false;
+    clearVerifiedAdminCache();
+    writeLastPortal(null);
     clearPinSession();
     sessionRef.current = null;
     setSession(null);

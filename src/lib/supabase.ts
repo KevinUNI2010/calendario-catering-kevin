@@ -11,11 +11,29 @@ const supabaseAnonKey = env.VITE_SUPABASE_ANON_KEY as string | undefined;
 
 let client: SupabaseClient | null = null;
 
+function getSupabaseAuthStorageKey(): string | null {
+  if (!supabaseUrl || !supabaseUrl.startsWith('http')) return null;
+  try {
+    const projectRef = new URL(supabaseUrl).hostname.split('.')[0];
+    return projectRef ? `sb-${projectRef}-auth-token` : null;
+  } catch {
+    return null;
+  }
+}
+
 export function getSupabase(): SupabaseClient | null {
   if (client) return client;
   if (supabaseUrl && supabaseAnonKey && supabaseUrl.startsWith('http')) {
     try {
-      client = createClient(supabaseUrl, supabaseAnonKey);
+      const storageKey = getSupabaseAuthStorageKey();
+      client = createClient(supabaseUrl, supabaseAnonKey, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true,
+          ...(storageKey ? { storageKey } : {}),
+        },
+      });
     } catch (e) {
       console.warn('Failed to initialize Supabase client:', e);
       return null;
@@ -710,4 +728,240 @@ export async function fetchLatestClientLogins(): Promise<Record<string, LoginAud
     console.warn('fetchLatestClientLogins failed:', err);
     return readAccessCache<Record<string, LoginAuditLog>>(ACCESS_CACHE_KEYS.LATEST_LOGINS, {});
   }
+}
+
+// ==============================================================================
+// PERSISTENCIA RESILIENTE DE SESIÓN ADMIN (CACHÉ VERIFICADA + PORTAL ACTIVO)
+// ==============================================================================
+
+const ADMIN_VERIFIED_CACHE_KEY = 'calendario_verified_admin_cache_v1';
+const LAST_PORTAL_KEY = 'calendario_last_portal_v1';
+const ADMIN_VERIFIED_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 días
+
+interface VerifiedAdminCacheEntry {
+  email: string;
+  verifiedAt: number;
+}
+
+export function readLastPortal(): 'admin' | 'pin' | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.localStorage.getItem(LAST_PORTAL_KEY);
+    return val === 'admin' || val === 'pin' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastPortal(portal: 'admin' | 'pin' | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!portal) {
+      window.localStorage.removeItem(LAST_PORTAL_KEY);
+    } else {
+      window.localStorage.setItem(LAST_PORTAL_KEY, portal);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readVerifiedAdminCache(now = Date.now()): VerifiedAdminCacheEntry | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(ADMIN_VERIFIED_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<VerifiedAdminCacheEntry>;
+    if (!parsed?.email || typeof parsed.email !== 'string') return null;
+    const verifiedAt = Number(parsed.verifiedAt);
+    if (!Number.isFinite(verifiedAt) || now - verifiedAt > ADMIN_VERIFIED_CACHE_TTL_MS) {
+      window.localStorage.removeItem(ADMIN_VERIFIED_CACHE_KEY);
+      return null;
+    }
+    return { email: parsed.email.trim(), verifiedAt };
+  } catch {
+    return null;
+  }
+}
+
+export function isVerifiedAdminCached(email: string, now = Date.now()): boolean {
+  const cached = readVerifiedAdminCache(now);
+  if (!cached || !email) return false;
+  return cached.email.toLowerCase() === email.trim().toLowerCase();
+}
+
+export function writeVerifiedAdminCache(email: string, now = Date.now()): void {
+  if (typeof window === 'undefined' || !email) return;
+  try {
+    window.localStorage.setItem(
+      ADMIN_VERIFIED_CACHE_KEY,
+      JSON.stringify({ email: email.trim(), verifiedAt: now })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearVerifiedAdminCache(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(ADMIN_VERIFIED_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/**
+ * Lee de respaldo el correo de una sesión Supabase ya almacenada localmente
+ * únicamente para sobrevivir microcortes o despertar sin red cuando el JWT de 1h venció.
+ */
+export function getStoredSupabaseAuthEmail(): string | null {
+  if (typeof window === 'undefined') return null;
+  const storageKey = getSupabaseAuthStorageKey();
+  if (!storageKey) return null;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const email = parsed?.user?.email;
+    const refreshToken = parsed?.refresh_token;
+    if (typeof email === 'string' && email.trim() && typeof refreshToken === 'string' && refreshToken.trim()) {
+      return email.trim();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function isRetryableSupabaseAuthError(error: any): boolean {
+  if (!error) return false;
+  if (isDeviceOffline()) return true;
+  const name = String(error?.name || '');
+  const status = Number(error?.status);
+  const msg = String(error?.message || '');
+  if (name === 'AuthRetryableFetchError' || status === 0) return true;
+  if (status >= 400 && status < 500 && status !== 408 && status !== 429) return false;
+  return /fetch|network|timeout|abort|load failed|connection|failed to fetch/i.test(msg);
+}
+
+function isJwtOrAuthRejection(error: any): boolean {
+  if (!error) return false;
+  const status = Number(error?.status);
+  const code = String(error?.code || '');
+  const msg = String(error?.message || '');
+  return (
+    status === 401 ||
+    status === 403 ||
+    code === 'PGRST301' ||
+    /jwt|expired|invalid token|unauthorized/i.test(msg)
+  );
+}
+
+export type AdminVerificationOutcome =
+  | { status: 'authorized'; email: string; fromCache?: boolean }
+  | { status: 'unauthorized'; email: string }
+  | { status: 'network_error'; email: string };
+
+/**
+ * Envuelve supabase.auth.getSession() con un límite de tiempo acotado para evitar
+ * que el backoff exponencial interno de GoTrue (hasta 30s) congele la pantalla inicial
+ * cuando la red falla al despertar el dispositivo.
+ */
+export async function getSupabaseSessionBounded(
+  supabase: SupabaseClient,
+  timeoutMs = 2500
+): Promise<{
+  session: any | null;
+  error: any | null;
+  timedOut: boolean;
+  settledPromise: Promise<{ data: { session: any | null }; error: any | null }>;
+}> {
+  const settledPromise = supabase.auth.getSession();
+  const effectiveTimeout = isDeviceOffline() ? 150 : timeoutMs;
+
+  const raced = await Promise.race([
+    settledPromise.then((res) => ({ kind: 'done' as const, res })),
+    new Promise<{ kind: 'timeout' }>((resolve) =>
+      globalThis.setTimeout(() => resolve({ kind: 'timeout' }), effectiveTimeout)
+    ),
+  ]);
+
+  if (raced.kind === 'done') {
+    return {
+      session: raced.res.data.session,
+      error: raced.res.error,
+      timedOut: false,
+      settledPromise,
+    };
+  }
+
+  return { session: null, error: null, timedOut: true, settledPromise };
+}
+
+export async function verifySupabaseAdminEmail(
+  supabase: SupabaseClient,
+  email: string,
+  options?: { allowOfflineCache?: boolean }
+): Promise<AdminVerificationOutcome> {
+  const allowCache = options?.allowOfflineCache !== false;
+
+  if (isDeviceOffline()) {
+    if (allowCache && isVerifiedAdminCached(email)) {
+      return { status: 'authorized', email, fromCache: true };
+    }
+    return { status: 'network_error', email };
+  }
+
+  const { data: adminData, error: adminError } = await supabase
+    .from('admin_emails')
+    .select('email')
+    .ilike('email', email)
+    .maybeSingle();
+
+  if (!adminError) {
+    if (adminData) {
+      writeVerifiedAdminCache(email);
+      return { status: 'authorized', email };
+    }
+    clearVerifiedAdminCache();
+    return { status: 'unauthorized', email };
+  }
+
+  console.warn('Error inicial verificando admin_emails, reintentando:', adminError);
+  let effectiveEmail = email;
+
+  if (isJwtOrAuthRejection(adminError)) {
+    try {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      if (refreshed?.session?.user?.email) {
+        effectiveEmail = refreshed.session.user.email;
+      }
+    } catch {
+      // Continuar al reintento directo si el refresco falló transitoriamente
+    }
+  } else {
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 350));
+  }
+
+  const { data: retryData, error: retryError } = await supabase
+    .from('admin_emails')
+    .select('email')
+    .ilike('email', effectiveEmail)
+    .maybeSingle();
+
+  if (!retryError) {
+    if (retryData) {
+      writeVerifiedAdminCache(effectiveEmail);
+      return { status: 'authorized', email: effectiveEmail };
+    }
+    clearVerifiedAdminCache();
+    return { status: 'unauthorized', email: effectiveEmail };
+  }
+
+  console.warn('Error temporal verificando admin_emails (se conserva sesión Supabase):', retryError);
+  if (allowCache && isVerifiedAdminCached(effectiveEmail)) {
+    return { status: 'authorized', email: effectiveEmail, fromCache: true };
+  }
+  return { status: 'network_error', email: effectiveEmail };
 }

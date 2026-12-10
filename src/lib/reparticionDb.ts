@@ -1,5 +1,14 @@
 import { Local, StaffAssignment, StaffMember, StaffRole } from '../types';
-import { fetchSupabaseLocales, getSupabase, isSupabaseConfigured } from './supabase';
+import {
+  fetchSupabaseLocales,
+  getStoredSupabaseAuthEmail,
+  getSupabase,
+  getSupabaseSessionBounded,
+  isRetryableSupabaseAuthError,
+  isSupabaseConfigured,
+  isVerifiedAdminCached,
+  verifySupabaseAdminEmail,
+} from './supabase';
 
 export type ReparticionDbMode = 'live' | 'missing_tables' | 'needs_auth' | 'local_only';
 
@@ -240,33 +249,28 @@ export async function checkAdminSupabaseSession(): Promise<{
   const sb = getSupabase();
   if (!sb || !isSupabaseConfigured()) return { isAdmin: false };
   try {
-    const {
-      data: { session },
-    } = await sb.auth.getSession();
-    const email = session?.user?.email;
-    if (!email) return { isAdmin: false };
-
-    const { data: adminData, error: adminError } = await sb
-      .from('admin_emails')
-      .select('email')
-      .ilike('email', email)
-      .maybeSingle();
-
-    if (!adminError) {
-      return { isAdmin: Boolean(adminData), email };
+    const bounded = await getSupabaseSessionBounded(sb, 2500);
+    const email = bounded.session?.user?.email;
+    if (!email) {
+      if (bounded.timedOut || (bounded.error && isRetryableSupabaseAuthError(bounded.error))) {
+        const storedEmail = getStoredSupabaseAuthEmail();
+        if (storedEmail && isVerifiedAdminCached(storedEmail)) {
+          return { isAdmin: true, email: storedEmail };
+        }
+      }
+      return { isAdmin: false };
     }
 
-    // Reintentar una vez tras refrescar JWT por si la sesión estuvo inactiva >1h
-    const { data: refreshed } = await sb.auth.refreshSession();
-    const refreshedEmail = refreshed?.session?.user?.email || email;
-    const { data: retryData } = await sb
-      .from('admin_emails')
-      .select('email')
-      .ilike('email', refreshedEmail)
-      .maybeSingle();
-
-    return { isAdmin: Boolean(retryData), email: refreshedEmail };
+    const outcome = await verifySupabaseAdminEmail(sb, email);
+    return {
+      isAdmin: outcome.status === 'authorized',
+      email: outcome.email,
+    };
   } catch {
+    const storedEmail = getStoredSupabaseAuthEmail();
+    if (storedEmail && isVerifiedAdminCached(storedEmail)) {
+      return { isAdmin: true, email: storedEmail };
+    }
     return { isAdmin: false };
   }
 }

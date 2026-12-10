@@ -685,6 +685,8 @@ export const ReparticionCocinerosView: React.FC = () => {
     try {
       setIsLoggingIn(true);
       clearPinSession();
+      const { writeLastPortal } = await import('../lib/supabase');
+      writeLastPortal('admin');
       const { error } = await sb.auth.signInWithOAuth({
         provider: 'google',
         options: {
