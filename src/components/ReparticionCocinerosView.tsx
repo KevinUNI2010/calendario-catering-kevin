@@ -22,6 +22,7 @@ import {
 import toast from 'react-hot-toast';
 import { Local, StaffAssignment, StaffMember, StaffRole } from '../types';
 import { darkenHex, getEventColor } from '../utils/colorUtils';
+import { clearPinSession } from '../utils/pinSession';
 import {
   CORE_LOCAL_ORDER,
   DEFAULT_FALLBACK_LOCALES,
@@ -312,7 +313,7 @@ export const ReparticionCocinerosView: React.FC = () => {
     const sb = getSupabase();
     if (!sb) return;
     const { data } = sb.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'SIGNED_OUT') {
         refreshFromBackend(workDateRef.current);
       }
     });
@@ -683,6 +684,7 @@ export const ReparticionCocinerosView: React.FC = () => {
     if (!sb) return;
     try {
       setIsLoggingIn(true);
+      clearPinSession();
       const { error } = await sb.auth.signInWithOAuth({
         provider: 'google',
         options: {

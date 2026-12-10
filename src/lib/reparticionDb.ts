@@ -246,13 +246,26 @@ export async function checkAdminSupabaseSession(): Promise<{
     const email = session?.user?.email;
     if (!email) return { isAdmin: false };
 
-    const { data: adminData } = await sb
+    const { data: adminData, error: adminError } = await sb
       .from('admin_emails')
       .select('email')
       .ilike('email', email)
       .maybeSingle();
 
-    return { isAdmin: Boolean(adminData), email };
+    if (!adminError) {
+      return { isAdmin: Boolean(adminData), email };
+    }
+
+    // Reintentar una vez tras refrescar JWT por si la sesión estuvo inactiva >1h
+    const { data: refreshed } = await sb.auth.refreshSession();
+    const refreshedEmail = refreshed?.session?.user?.email || email;
+    const { data: retryData } = await sb
+      .from('admin_emails')
+      .select('email')
+      .ilike('email', refreshedEmail)
+      .maybeSingle();
+
+    return { isAdmin: Boolean(retryData), email: refreshedEmail };
   } catch {
     return { isAdmin: false };
   }

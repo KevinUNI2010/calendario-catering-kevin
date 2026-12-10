@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Shield, Loader2 } from 'lucide-react';
 import { getSupabase } from '../lib/supabase';
+import { clearPinSession } from '../utils/pinSession';
 import toast from 'react-hot-toast';
 
 interface AdminLoginProps {
@@ -19,6 +20,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ redirectPath = '/admin' 
 
     try {
       setIsLoading(true);
+      clearPinSession();
       const safePath = redirectPath.startsWith('/') ? redirectPath : '/admin';
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',

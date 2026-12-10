@@ -4,6 +4,7 @@ export const PIN_INACTIVITY_MS = 30 * 24 * 60 * 60 * 1000; // 30 días
 export const PIN_TOKEN_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // Renovar firma en servidor cada 1 hora de actividad
 export const PIN_MAX_ATTEMPTS = 5;
 export const PIN_LOCKOUT_MS = 10 * 60 * 1000; // 10 minutos
+const PIN_VERIFY_TIMEOUT_MS = 6000;
 
 export const PIN_SESSION_KEY = 'calendario_session';
 export const PIN_ACTIVITY_KEY = 'calendario_pin_last_activity';
@@ -259,20 +260,51 @@ export async function verifyStoredPinSession(options?: { auditOpen?: boolean }):
 
   const pendingAudits = clientKey ? readPendingPinAudits(clientKey) : [];
   const offlineEntries = pendingAudits.map((entry) => entry.enteredAt);
+  const requestBody = JSON.stringify({
+    action: 'verify',
+    token,
+    auditOpen: Boolean(options?.auditOpen),
+    ...(offlineEntries.length > 0 ? { offlineEntries } : {}),
+  });
+
+  const postVerifyOnce = async (): Promise<Response> => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller
+      ? globalThis.setTimeout(() => controller.abort(), PIN_VERIFY_TIMEOUT_MS)
+      : null;
+    try {
+      return await fetch('/api/pin-auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: requestBody,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } finally {
+      if (timeoutId !== null) {
+        globalThis.clearTimeout(timeoutId);
+      }
+    }
+  };
 
   try {
-    const res = await fetch('/api/pin-auth', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'verify',
-        token,
-        auditOpen: Boolean(options?.auditOpen),
-        ...(offlineEntries.length > 0 ? { offlineEntries } : {}),
-      }),
-    });
+    let res: Response | null = null;
+    try {
+      res = await postVerifyOnce();
+    } catch {
+      res = null;
+    }
 
-    if (res.ok) {
+    // Reintentar una vez tras breve pausa ante fallos transitorios (ej. despertar el móvil o cold start)
+    if ((!res || res.status >= 500) && !isOfflineNow()) {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      try {
+        res = await postVerifyOnce();
+      } catch {
+        res = null;
+      }
+    }
+
+    if (res && res.ok) {
       const data = await res.json();
       if (data?.valid && data?.token && data?.session) {
         if (
@@ -294,7 +326,7 @@ export async function verifyStoredPinSession(options?: { auditOpen?: boolean }):
       }
     }
 
-    if (res.status === 401 || res.status === 403) {
+    if (res && (res.status === 401 || res.status === 403)) {
       const errData = await res.json().catch(() => ({}));
       clearPinSession();
       return {
@@ -303,17 +335,11 @@ export async function verifyStoredPinSession(options?: { auditOpen?: boolean }):
       };
     }
 
-    // Si el dispositivo perdió la conexión durante el request, continuar con respaldo offline
-    if (isOfflineNow()) {
-      return buildOfflineFallback();
-    }
-    return { valid: false, reason: 'network_blocked' };
+    // Ante corte de red, timeout, 5xx o caída temporal del endpoint (sin rechazo 401/403),
+    // mantener la sesión local firmada si no expiró la ventana de 30 días y revalidar al reconectar.
+    return buildOfflineFallback();
   } catch {
-    // Error de red: permitir caché offline únicamente si realmente no hay conexión
-    if (isOfflineNow()) {
-      return buildOfflineFallback();
-    }
-    return { valid: false, reason: 'network_blocked' };
+    return buildOfflineFallback();
   }
 }
 
