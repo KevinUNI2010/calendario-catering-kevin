@@ -13,11 +13,15 @@ import {
   getCachedLocales,
   saveCachedMenuOptions,
   getCachedMenuOptions,
-  queueOfflineAction, 
-  getOfflineQueue, 
-  clearOfflineQueue,
+  queueOfflineAction,
   useOnlineStatus 
 } from './utils/offlineStorage';
+import {
+  collectNewLocaleIds,
+  flushSupabaseOfflineQueue,
+  syncCalendarEventMutation,
+  syncLocalMutation,
+} from './utils/calendarSync';
 import { NotificationItem, notificationService } from './utils/notifications';
 import { soundManager } from './utils/soundEffects';
 import { formatISO, MONTH_NAMES_ES, isSameDay, formatEventTime, parseEventDate } from './utils/dateUtils';
@@ -54,7 +58,6 @@ import {
   fetchSupabaseMenuOptions,
   upsertSupabaseEvent, 
   deleteSupabaseEvent, 
-  upsertSupabaseLocal,
   upsertSupabaseMenuOptions,
   subscribeSupabaseEvents 
 } from './lib/supabase';
@@ -95,6 +98,7 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
 
   // Filters State
   const [selectedLocalIds, setSelectedLocalIds] = useState<string[]>(() => locales.map(l => l.id));
+  const knownLocaleIdsRef = useRef<Set<string>>(new Set(locales.map(l => l.id)));
 
   // Initial loading state: if cache is empty, display a non-blocking loading indicator
   const [isLoadingData, setIsLoadingData] = useState(() => {
@@ -108,13 +112,17 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
       : 'idle'
   );
 
-  // Auto-sync selectedLocalIds whenever locales become available on first load
+  // Auto-incluir locales recién llegados o cuando la selección inicial está vacía
   useEffect(() => {
     if (locales.length > 0) {
+      const newlyDiscoveredIds = collectNewLocaleIds(locales, knownLocaleIdsRef.current);
       setSelectedLocalIds((prev) => {
         const hasValid = prev.some(id => locales.some(l => l.id === id));
         if (prev.length === 0 || !hasValid) {
           return locales.map(l => l.id);
+        }
+        if (newlyDiscoveredIds.length > 0) {
+          return Array.from(new Set([...prev, ...newlyDiscoveredIds]));
         }
         return prev;
       });
@@ -211,15 +219,6 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
       if (supaLocales !== null) {
         setAllLocales(supaLocales);
         saveCachedLocales(supaLocales);
-        setSelectedLocalIds((prev) => {
-          if (prev.length === 0) {
-            const valid = session.role === 'admin' 
-              ? supaLocales 
-              : supaLocales.filter(l => session.allowedLocales?.includes(l.id));
-            return valid.map(l => l.id);
-          }
-          return prev;
-        });
       }
       if (supaMenu) {
         setMenuOptions(supaMenu);
@@ -297,36 +296,12 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
 
   // Connect WebSocket for real-time collaboration
 
-  // Flush queued actions when reconnected
-  const flushOfflineQueue = async () => {
-    const queue = getOfflineQueue();
-    if (queue.length === 0) return;
-
-    for (const item of queue) {
-      try {
-        if (item.type === 'create') {
-          await fetch('/api/events', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(item.payload),
-          });
-        } else if (item.type === 'update') {
-          await fetch(`/api/events/${item.payload.id}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(item.payload),
-          });
-        } else if (item.type === 'delete') {
-          await fetch(`/api/events/${item.payload.id}`, {
-            method: 'DELETE',
-          });
-        }
-      } catch (e) {
-        console.warn('Could not sync queued offline item', e);
-      }
+  // Sincronizar mutaciones offline pendientes con Supabase al recuperar red
+  useEffect(() => {
+    if (isOnline) {
+      flushSupabaseOfflineQueue(locales);
     }
-    clearOfflineQueue();
-  };
+  }, [isOnline, locales]);
 
   // Automated In-App notification checker for upcoming events (every 20s)
   useEffect(() => {
@@ -460,83 +435,57 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
       updatedAt: new Date().toISOString(),
     };
 
-    // Optimistic update
+    const { ok, normalizedEvent } = await syncCalendarEventMutation(updated, {
+      isNew: false,
+      locales,
+    });
+    if (!ok) return;
+
     setEvents((prev) => {
-      const next = prev.map(e => e.id === updated.id ? updated : e);
+      const next = prev.map(e => e.id === normalizedEvent.id ? normalizedEvent : e);
       saveCachedEvents(next);
       return next;
     });
-    setSelectedEventForSummary(updated);
-    notify.success('Actualizado', 'Evento actualizado rápidamente');
+    setSelectedEventForSummary(normalizedEvent);
 
-    // Sync via Supabase if configured (for Vercel)
-    if (isSupabaseConfigured()) {
-      upsertSupabaseEvent(updated);
-    }
-
-    // Sync via WS or REST
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'event:update', payload: updated }));
-    } else {
-      queueOfflineAction({ type: 'update', payload: updated });
+      wsRef.current.send(JSON.stringify({ type: 'event:update', payload: normalizedEvent }));
     }
-
-    try {
-      await fetch(`/api/events/${updated.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updated),
-      });
-    } catch {}
   };
 
-  const handleSaveFullEvent = async (event: CalendarEvent) => {
+  const handleSaveFullEvent = async (event: CalendarEvent): Promise<boolean> => {
     const isNew = !events.some(e => e.id === event.id);
-
-    // Sync via Supabase if configured (for Vercel)
-    if (isSupabaseConfigured()) {
-      await upsertSupabaseEvent(event);
+    const { ok, normalizedEvent } = await syncCalendarEventMutation(event, {
+      isNew,
+      locales,
+    });
+    if (!ok) {
+      return false;
     }
 
-    if (isNew) {
-      setEvents((prev) => {
-        const next = [...prev, event];
-        saveCachedEvents(next);
-        return next;
-      });
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'event:create', payload: event }));
-      } else {
-        queueOfflineAction({ type: 'create', payload: event });
-      }
-      notify.success('Guardado', 'Evento creado exitosamente');
-      try {
-        await fetch('/api/events', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(event),
-        });
-      } catch {}
-    } else {
-      setEvents((prev) => {
-        const next = prev.map(e => e.id === event.id ? event : e);
-        saveCachedEvents(next);
-        return next;
-      });
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'event:update', payload: event }));
-      } else {
-        queueOfflineAction({ type: 'update', payload: event });
-      }
-      notify.success('Guardado', 'Evento actualizado exitosamente');
-      try {
-        await fetch(`/api/events/${event.id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(event),
-        });
-      } catch {}
+    if (normalizedEvent.localId) {
+      knownLocaleIdsRef.current.add(normalizedEvent.localId);
+      setSelectedLocalIds((prev) =>
+        prev.includes(normalizedEvent.localId) ? prev : [...prev, normalizedEvent.localId]
+      );
     }
+
+    setEvents((prev) => {
+      const exists = prev.some(e => e.id === normalizedEvent.id);
+      const next = exists
+        ? prev.map(e => e.id === normalizedEvent.id ? normalizedEvent : e)
+        : [...prev, normalizedEvent];
+      saveCachedEvents(next);
+      return next;
+    });
+
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({
+        type: isNew ? 'event:create' : 'event:update',
+        payload: normalizedEvent,
+      }));
+    }
+    return true;
   };
 
   const handleDeleteEvent = async (id: string) => {
@@ -547,9 +496,11 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
     });
     notify.success('Eliminado', 'Evento eliminado correctamente');
 
-    // Sync via Supabase if configured (for Vercel)
     if (isSupabaseConfigured()) {
-      deleteSupabaseEvent(id);
+      const deleted = await deleteSupabaseEvent(id);
+      if (!deleted) {
+        queueOfflineAction({ type: 'delete', payload: { id } });
+      }
     }
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -619,18 +570,19 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
 
   const handleSaveLocal = async (newLocal: Local) => {
     const isNew = !allLocales.some(l => l.id === newLocal.id);
+    const saved = await syncLocalMutation(newLocal, isNew);
+    if (!saved) return;
+
     const updatedLocales = isNew 
       ? [...allLocales, newLocal] 
       : allLocales.map(l => l.id === newLocal.id ? newLocal : l);
 
     setAllLocales(updatedLocales);
     saveCachedLocales(updatedLocales);
+    knownLocaleIdsRef.current.add(newLocal.id);
     
     if (isNew) {
-      setSelectedLocalIds([...selectedLocalIds, newLocal.id]);
-      if (isSupabaseConfigured()) {
-        await upsertSupabaseLocal(newLocal);
-      }
+      setSelectedLocalIds((prev) => prev.includes(newLocal.id) ? prev : [...prev, newLocal.id]);
     } else {
       // Si se editó el local, actualizar todos los eventos asociados
       const updatedEvents = events.map(e => {
@@ -643,13 +595,18 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
       saveCachedEvents(updatedEvents);
       
       if (isSupabaseConfigured()) {
-        await upsertSupabaseLocal(newLocal);
         // Sincronizar en segundo plano los eventos actualizados
         updatedEvents.filter(e => e.localId === newLocal.id).forEach(e => upsertSupabaseEvent(e));
       }
     }
-    notify.success('Guardado', isNew ? 'Local creado correctamente' : 'Local actualizado correctamente');
   };
+
+  const liveHonorDayEvents = useMemo(() => {
+    if (!honorDayModalData.isOpen || !honorDayModalData.date) return honorDayModalData.events;
+    return filteredEvents.filter((evt) =>
+      isSameDay(parseEventDate(evt.startDate), honorDayModalData.date!)
+    );
+  }, [honorDayModalData.isOpen, honorDayModalData.date, honorDayModalData.events, filteredEvents]);
 
   return (
     <div className="flex flex-col h-screen h-[100dvh] w-screen overflow-hidden bg-white dark:bg-gray-950 text-gray-900 dark:text-gray-100 font-sans transition-colors duration-200">
@@ -878,7 +835,7 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
           isOpen={honorDayModalData.isOpen}
           onClose={() => setHonorDayModalData({ ...honorDayModalData, isOpen: false })}
           date={honorDayModalData.date}
-          events={honorDayModalData.events}
+          events={liveHonorDayEvents}
           onSelectEvent={(event) => handleSelectEvent(null, event)}
           onCreateEvent={(date) => handleCreateEventOnDate(date)}
           role={session.role}

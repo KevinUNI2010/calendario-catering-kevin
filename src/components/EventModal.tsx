@@ -41,7 +41,7 @@ interface EventModalProps {
   locales: Local[];
   menuOptions: MenuOptions;
   onClose: () => void;
-  onSave: (event: CalendarEvent) => void;
+  onSave: (event: CalendarEvent) => Promise<boolean | void> | boolean | void;
   onDelete?: (id: string) => void;
   autoScanOnOpen?: boolean;
 }
@@ -126,12 +126,15 @@ export const EventModal: React.FC<EventModalProps> = ({
   const [rawImageForCropper, setRawImageForCropper] = useState<string>('');
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [isScanningFicha, setIsScanningFicha] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [scanResultBanner, setScanResultBanner] = useState<{ warnings: string[]; ok: boolean } | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cropperPurposeRef = useRef<'evidence' | 'scan'>('evidence');
   const hasAutoScannedRef = useRef(false);
+  const localesRef = useRef<Local[]>(locales);
+  localesRef.current = locales;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -236,9 +239,15 @@ export const EventModal: React.FC<EventModalProps> = ({
 
   useEffect(() => {
     if (isOpen && event) {
+      const currentLocales = localesRef.current;
+      const matchedById = event.localId ? currentLocales.find(l => l.id === event.localId) : undefined;
+      const matchedByName = !matchedById && event.localName
+        ? currentLocales.find(l => l.name.trim().toLowerCase() === event.localName!.trim().toLowerCase())
+        : undefined;
       setScanResultBanner(null);
+      setIsSaving(false);
       setTitle(event.title || '');
-      setLocalId(event.localId || (locales[0]?.id || ''));
+      setLocalId(matchedById?.id || matchedByName?.id || (currentLocales[0]?.id || ''));
       setCustomLocalName(event.localName || '');
       setStartDate(event.startDate ? event.startDate.substring(0, 16) : getFormattedNow());
       setAllDay(event.allDay || false);
@@ -302,7 +311,7 @@ export const EventModal: React.FC<EventModalProps> = ({
         });
       }
     }
-  }, [isOpen, event, locales]);
+  }, [isOpen, event]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -374,8 +383,9 @@ export const EventModal: React.FC<EventModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving || isScanningFicha) return;
     const finalLocalName = selectedLocal ? selectedLocal.name : (customLocalName || 'Local General');
 
     const parsedContratados = parsePlateFormula(contratadosFormula);
@@ -444,8 +454,15 @@ export const EventModal: React.FC<EventModalProps> = ({
       isDatePending,
     };
 
-    onSave(updatedEvent);
-    onClose();
+    setIsSaving(true);
+    try {
+      const saved = await onSave(updatedEvent);
+      if (saved !== false) {
+        onClose();
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -1311,15 +1328,15 @@ export const EventModal: React.FC<EventModalProps> = ({
               <button
                 type="submit"
                 id="save-event-submit-btn"
-                disabled={isScanningFicha}
+                disabled={isScanningFicha || isSaving}
                 className="flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg shadow-sm transition cursor-pointer"
               >
-                {isScanningFicha ? (
+                {isScanningFicha || isSaving ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <Check className="w-4 h-4" />
                 )}
-                {isScanningFicha ? 'Escaneando...' : 'Guardar Evento'}
+                {isScanningFicha ? 'Escaneando...' : isSaving ? 'Guardando...' : 'Guardar Evento'}
               </button>
             </div>
           </div>

@@ -317,21 +317,76 @@ export async function fetchSupabaseClientByPin(pin: string): Promise<any | null>
   }
 }
 
-export async function upsertSupabaseLocal(local: Local): Promise<boolean> {
+export interface SupabaseMutationResult {
+  ok: boolean;
+  errorMessage?: string;
+  isAuthError?: boolean;
+  isNetworkError?: boolean;
+}
+
+function classifySupabaseMutationError(err: any): Omit<SupabaseMutationResult, 'ok'> {
+  const code = String(err?.code || '');
+  const message = String(err?.message || err?.details || 'Error al guardar en Supabase');
+  const isNetworkError = isDeviceOffline() || isRetryableSupabaseAuthError(err);
+  const isAuthError =
+    !isNetworkError &&
+    (isJwtOrAuthRejection(err) || code === '42501' || /row-level security|permission denied/i.test(message));
+
+  if (isAuthError) {
+    return {
+      isAuthError: true,
+      isNetworkError: false,
+      errorMessage: 'Tu sesión de administrador expiró o no tiene permisos. Vuelve a iniciar sesión con Google.',
+    };
+  }
+  if (isNetworkError) {
+    return {
+      isAuthError: false,
+      isNetworkError: true,
+      errorMessage: 'Sin conexión estable con Supabase.',
+    };
+  }
+  return {
+    isAuthError: false,
+    isNetworkError: false,
+    errorMessage: message,
+  };
+}
+
+export async function upsertSupabaseLocalDetailed(local: Local): Promise<SupabaseMutationResult> {
   const sb = getSupabase();
-  if (!sb) return false;
+  if (!sb) return { ok: false, errorMessage: 'Supabase no está configurado.' };
+  if (isDeviceOffline()) return { ok: false, isNetworkError: true, errorMessage: 'Sin conexión.' };
+
+  const payload = {
+    id: local.id,
+    name: local.name,
+    color_id: local.colorId,
+  };
+
   try {
-    const { error } = await sb.from('locales').upsert({
-      id: local.id,
-      name: local.name,
-      color_id: local.colorId
-    });
-    if (error) throw error;
-    return true;
+    let { error } = await sb.from('locales').upsert(payload);
+    if (error && isJwtOrAuthRejection(error)) {
+      try {
+        await sb.auth.refreshSession();
+        const retry = await sb.from('locales').upsert(payload);
+        error = retry.error;
+      } catch {}
+    }
+    if (error) {
+      console.warn('Supabase upsert local failed:', error);
+      return { ok: false, ...classifySupabaseMutationError(error) };
+    }
+    return { ok: true };
   } catch (err) {
     console.warn('Supabase upsert local failed:', err);
-    return false;
+    return { ok: false, ...classifySupabaseMutationError(err) };
   }
+}
+
+export async function upsertSupabaseLocal(local: Local): Promise<boolean> {
+  const res = await upsertSupabaseLocalDetailed(local);
+  return res.ok;
 }
 
 export async function fetchSupabaseMenuOptions(): Promise<any | null> {
@@ -392,17 +447,18 @@ export async function upsertSupabaseMenuOptions(options: any): Promise<boolean> 
   }
 }
 
-export async function upsertSupabaseEvent(event: CalendarEvent): Promise<boolean> {
+export async function upsertSupabaseEventDetailed(
+  event: CalendarEvent,
+  options?: { isNewEvent?: boolean; fallbackLocal?: Local }
+): Promise<SupabaseMutationResult> {
   const sb = getSupabase();
-  if (!sb) return false;
+  if (!sb) return { ok: false, errorMessage: 'Supabase no está configurado.' };
   try {
     const isExplicitlyDeleted = event.evidencePhoto === null || event.dish?.evidencePhoto === null;
     let evidencePhotoToSave = event.evidencePhoto || event.dish?.evidencePhoto;
 
-    // Si el evento no tiene foto cargada en memoria (undefined) pero ya existe en la base de datos
-    // y no fue explícitamente eliminada por el usuario (null), preservamos la foto existente en Supabase.
-    // Esto evita que editar un plato, fecha, hora, local o conteo borre la foto de evidencia.
-    if (!isExplicitlyDeleted && !evidencePhotoToSave && event.id) {
+    // Si el evento es existente y no trae la foto cargada en memoria, preservamos la foto existente en Supabase.
+    if (!options?.isNewEvent && !isExplicitlyDeleted && !evidencePhotoToSave && event.id && !isDeviceOffline()) {
       try {
         const existingPhoto = await fetchSupabaseEventEvidence(event.id);
         if (existingPhoto) {
@@ -425,22 +481,57 @@ export async function upsertSupabaseEvent(event: CalendarEvent): Promise<boolean
       hasEvidencePhoto: isExplicitlyDeleted ? false : Boolean(finalPhoto || event.hasEvidencePhoto),
     };
 
-    const row = mapEventToRow(safeEvent);
-    const { error } = await sb.from('events').upsert(row);
-    if (error) throw error;
+    const syncLocalPhotoIDB = () => {
+      if (finalPhoto && typeof finalPhoto === 'string') {
+        saveSingleEventPhotoToIDB(event.id, finalPhoto).catch(() => {});
+      } else if (isExplicitlyDeleted) {
+        deleteEventEvidenceFromIDB(event.id).catch(() => {});
+      }
+    };
 
-    // Sincronizar de inmediato con IndexedDB local
-    if (finalPhoto && typeof finalPhoto === 'string') {
-      saveSingleEventPhotoToIDB(event.id, finalPhoto).catch(() => {});
-    } else if (isExplicitlyDeleted) {
-      deleteEventEvidenceFromIDB(event.id).catch(() => {});
+    if (isDeviceOffline()) {
+      syncLocalPhotoIDB();
+      return { ok: false, isNetworkError: true, errorMessage: 'Sin conexión.' };
     }
 
-    return true;
+    const row = mapEventToRow(safeEvent);
+    let { error } = await sb.from('events').upsert(row);
+
+    // Si el JWT venció durante la sesión, refrescar y reintentar una vez
+    if (error && isJwtOrAuthRejection(error)) {
+      try {
+        await sb.auth.refreshSession();
+        const retry = await sb.from('events').upsert(row);
+        error = retry.error;
+      } catch {}
+    }
+
+    // Si falla por FK de local_id (ej. local recién creado que no subió a Supabase aún), subir el local y reintentar
+    if (error && String(error.code || '') === '23503' && options?.fallbackLocal && row.local_id) {
+      const localRes = await upsertSupabaseLocalDetailed(options.fallbackLocal);
+      if (localRes.ok) {
+        const retryAfterLocal = await sb.from('events').upsert(row);
+        error = retryAfterLocal.error;
+      }
+    }
+
+    if (error) {
+      console.warn('Supabase upsert event failed:', error);
+      syncLocalPhotoIDB();
+      return { ok: false, ...classifySupabaseMutationError(error) };
+    }
+
+    syncLocalPhotoIDB();
+    return { ok: true };
   } catch (err) {
     console.warn('Supabase upsert event failed:', err);
-    return false;
+    return { ok: false, ...classifySupabaseMutationError(err) };
   }
+}
+
+export async function upsertSupabaseEvent(event: CalendarEvent): Promise<boolean> {
+  const res = await upsertSupabaseEventDetailed(event);
+  return res.ok;
 }
 
 export async function deleteSupabaseEvent(id: string): Promise<boolean> {

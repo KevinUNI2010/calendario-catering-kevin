@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { CalendarEvent, Local, EmailLog } from '../types';
 import { normalizeLocalDateString } from './dateUtils';
 
-const STORAGE_KEYS = {
+export const STORAGE_KEYS = {
   EVENTS: 'calendario_events_cache_v5',
   LOCALES: 'calendario_locales_cache_v5',
   MENU_OPTIONS: 'calendario_menu_options_cache_v3',
