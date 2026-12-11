@@ -534,17 +534,53 @@ export async function upsertSupabaseEvent(event: CalendarEvent): Promise<boolean
   return res.ok;
 }
 
-export async function deleteSupabaseEvent(id: string): Promise<boolean> {
+export async function fetchSupabaseEventUpdatedAt(
+  id: string
+): Promise<{ exists: boolean; updatedAtMs: number | null } | null> {
   const sb = getSupabase();
-  if (!sb) return false;
+  if (!sb || !id || isDeviceOffline()) return null;
   try {
-    const { error } = await sb.from('events').delete().eq('id', id);
-    if (error) throw error;
-    return true;
+    const { data, error } = await sb
+      .from('events')
+      .select('id, updated_at')
+      .eq('id', id)
+      .maybeSingle();
+    if (error) return null;
+    if (!data) return { exists: false, updatedAtMs: null };
+    const parsed = data.updated_at ? Date.parse(String(data.updated_at)) : NaN;
+    return { exists: true, updatedAtMs: Number.isFinite(parsed) ? parsed : null };
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteSupabaseEventDetailed(id: string): Promise<SupabaseMutationResult> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, errorMessage: 'Supabase no está configurado.' };
+  if (isDeviceOffline()) return { ok: false, isNetworkError: true, errorMessage: 'Sin conexión.' };
+  try {
+    let { error } = await sb.from('events').delete().eq('id', id);
+    if (error && isJwtOrAuthRejection(error)) {
+      try {
+        await sb.auth.refreshSession();
+        const retry = await sb.from('events').delete().eq('id', id);
+        error = retry.error;
+      } catch {}
+    }
+    if (error) {
+      console.warn('Supabase delete event failed:', error);
+      return { ok: false, ...classifySupabaseMutationError(error) };
+    }
+    return { ok: true };
   } catch (err) {
     console.warn('Supabase delete event failed:', err);
-    return false;
+    return { ok: false, ...classifySupabaseMutationError(err) };
   }
+}
+
+export async function deleteSupabaseEvent(id: string): Promise<boolean> {
+  const res = await deleteSupabaseEventDetailed(id);
+  return res.ok;
 }
 
 export function subscribeSupabaseEvents(

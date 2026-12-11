@@ -1,6 +1,7 @@
 import { CalendarEvent, Local } from '../types';
 import {
-  deleteSupabaseEvent,
+  deleteSupabaseEventDetailed,
+  fetchSupabaseEventUpdatedAt,
   isSupabaseConfigured,
   upsertSupabaseEventDetailed,
   upsertSupabaseLocalDetailed,
@@ -124,44 +125,117 @@ export async function syncLocalMutation(local: Local, isNew: boolean): Promise<b
   return false;
 }
 
+export async function syncDeleteEventMutation(id: string): Promise<boolean> {
+  if (!isSupabaseConfigured()) {
+    notify.success('Eliminado', 'Evento eliminado correctamente');
+    return true;
+  }
+
+  const res = await deleteSupabaseEventDetailed(id);
+  if (res.ok) {
+    notify.success('Eliminado', 'Evento eliminado correctamente');
+    return true;
+  }
+
+  if (res.isNetworkError) {
+    queueOfflineAction({
+      type: 'delete',
+      payload: { id },
+      source: 'offline-sync-v2',
+    });
+    notify.warning(
+      'Eliminado en este dispositivo',
+      'Sin conexión estable. Se eliminará en Supabase al recuperar internet.'
+    );
+    return true;
+  }
+
+  notify.error(
+    'No se pudo eliminar en Supabase',
+    res.errorMessage || 'Verifica tu sesión e intenta nuevamente.'
+  );
+  return false;
+}
+
+let activeFlushPromise: Promise<void> | null = null;
+
 export async function flushSupabaseOfflineQueue(locales: Local[]): Promise<void> {
   if (!isSupabaseConfigured()) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (activeFlushPromise) return activeFlushPromise;
 
-  const queue = getOfflineQueue();
-  if (queue.length === 0) return;
+  activeFlushPromise = (async () => {
+    const rawQueue = getOfflineQueue();
+    if (rawQueue.length === 0) return;
 
-  const remaining: QueuedAction[] = [];
+    // Descartar acciones heredadas sin marca 'offline-sync-v2' (antes se encolaban incluso online por falta de WebSocket)
+    // para evitar sobrescribir datos actuales con copias antiguas o re-ejecutar deletes históricos.
+    const validQueue = rawQueue.filter((item) => item?.source === 'offline-sync-v2');
+    if (validQueue.length === 0) {
+      try {
+        localStorage.removeItem(STORAGE_KEYS.OFFLINE_QUEUE);
+      } catch {}
+      return;
+    }
 
-  for (const item of queue) {
+    // Quedarse solo con la última acción pendiente por ID de evento para evitar pisar ediciones consecutivas.
+    const dedupedReversed: QueuedAction[] = [];
+    const seenEventIds = new Set<string>();
+    for (let i = validQueue.length - 1; i >= 0; i--) {
+      const item = validQueue[i];
+      const eventId = item?.payload?.id ? String(item.payload.id) : '';
+      if (!eventId || seenEventIds.has(eventId)) continue;
+      seenEventIds.add(eventId);
+      dedupedReversed.push(item);
+    }
+    const queue = dedupedReversed.reverse();
+
+    const remaining: QueuedAction[] = [];
+
+    for (const item of queue) {
+      try {
+        if (item.type === 'create' || item.type === 'update') {
+          const { normalizedEvent, matchedLocal } = resolveMatchedLocalForEvent(item.payload, locales);
+          const serverInfo = await fetchSupabaseEventUpdatedAt(normalizedEvent.id);
+          if (
+            serverInfo?.exists &&
+            serverInfo.updatedAtMs !== null &&
+            serverInfo.updatedAtMs > (item.timestamp || 0) + 5000
+          ) {
+            // El servidor ya tiene una versión más reciente que esta acción offline: no sobrescribir.
+            continue;
+          }
+
+          const res = await upsertSupabaseEventDetailed(normalizedEvent, {
+            isNewEvent: item.type === 'create',
+            fallbackLocal: matchedLocal,
+          });
+          if (!res.ok) {
+            remaining.push(item);
+          }
+        } else if (item.type === 'delete') {
+          const res = await deleteSupabaseEventDetailed(item.payload.id);
+          if (!res.ok) {
+            remaining.push(item);
+          }
+        }
+      } catch {
+        remaining.push(item);
+      }
+    }
+
     try {
-      if (item.type === 'create' || item.type === 'update') {
-        const { normalizedEvent, matchedLocal } = resolveMatchedLocalForEvent(item.payload, locales);
-        const res = await upsertSupabaseEventDetailed(normalizedEvent, {
-          isNewEvent: item.type === 'create',
-          fallbackLocal: matchedLocal,
-        });
-        if (!res.ok) {
-          remaining.push(item);
-        }
-      } else if (item.type === 'delete') {
-        const deleted = await deleteSupabaseEvent(item.payload.id);
-        if (!deleted) {
-          remaining.push(item);
-        }
+      if (remaining.length === 0) {
+        localStorage.removeItem(STORAGE_KEYS.OFFLINE_QUEUE);
+      } else {
+        localStorage.setItem(STORAGE_KEYS.OFFLINE_QUEUE, JSON.stringify(remaining));
       }
     } catch {
-      remaining.push(item);
+      // Ignore storage errors
     }
-  }
+  })().finally(() => {
+    activeFlushPromise = null;
+  });
 
-  try {
-    if (remaining.length === 0) {
-      localStorage.removeItem(STORAGE_KEYS.OFFLINE_QUEUE);
-    } else {
-      localStorage.setItem(STORAGE_KEYS.OFFLINE_QUEUE, JSON.stringify(remaining));
-    }
-  } catch {
-    // Ignore storage errors
-  }
+  return activeFlushPromise;
 }

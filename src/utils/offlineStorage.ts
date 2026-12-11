@@ -16,6 +16,7 @@ export interface QueuedAction {
   type: 'create' | 'update' | 'delete';
   payload: any;
   timestamp: number;
+  source?: 'offline-sync-v2';
 }
 
 const IDB_NAME = 'CateringKevinDB_v1';
@@ -250,6 +251,7 @@ export function queueOfflineAction(action: Omit<QueuedAction, 'id' | 'timestamp'
     const existing: QueuedAction[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.OFFLINE_QUEUE) || '[]');
     const newAction: QueuedAction = {
       ...action,
+      source: action.source ?? 'offline-sync-v2',
       id: 'queue_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
       timestamp: Date.now(),
     };

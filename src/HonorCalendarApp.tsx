@@ -13,13 +13,13 @@ import {
   getCachedLocales,
   saveCachedMenuOptions,
   getCachedMenuOptions,
-  queueOfflineAction,
   useOnlineStatus 
 } from './utils/offlineStorage';
 import {
   collectNewLocaleIds,
   flushSupabaseOfflineQueue,
   syncCalendarEventMutation,
+  syncDeleteEventMutation,
   syncLocalMutation,
 } from './utils/calendarSync';
 import { NotificationItem, notificationService } from './utils/notifications';
@@ -57,7 +57,6 @@ import {
   fetchSupabaseLocales,
   fetchSupabaseMenuOptions,
   upsertSupabaseEvent, 
-  deleteSupabaseEvent, 
   upsertSupabaseMenuOptions,
   subscribeSupabaseEvents 
 } from './lib/supabase';
@@ -489,24 +488,17 @@ export function HonorCalendarApp({ session, onLogout }: CalendarAppProps) {
   };
 
   const handleDeleteEvent = async (id: string) => {
+    const ok = await syncDeleteEventMutation(id);
+    if (!ok) return;
+
     setEvents((prev) => {
       const next = prev.filter(e => e.id !== id);
       saveCachedEvents(next);
       return next;
     });
-    notify.success('Eliminado', 'Evento eliminado correctamente');
-
-    if (isSupabaseConfigured()) {
-      const deleted = await deleteSupabaseEvent(id);
-      if (!deleted) {
-        queueOfflineAction({ type: 'delete', payload: { id } });
-      }
-    }
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'event:delete', payload: { id } }));
-    } else {
-      queueOfflineAction({ type: 'delete', payload: { id } });
     }
 
     try {
